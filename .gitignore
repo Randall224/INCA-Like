@@ -1,0 +1,22 @@
+# 原始标定数据（体积大 / 含项目原始数据，不入库）
+*.a2l
+*.hex
+*.s19
+*.mot
+*.bin
+*.elf
+*.map
+*.dbc
+*.asc
+*.trc
+*.blf
+*.dat
+*.csv
+
+# 本地工作区缓存
+.workbuddy/
+.tmp/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

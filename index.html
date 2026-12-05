@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>INCA Like — 网页版 ECU 标定工具</title>
+<link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="%23c0392b"/><path d="M5 17h3l2.2-8 2.4 10 2-6H19" fill="none" stroke="%23fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="brand" title="INCA Like — 网页版 ECU 标定工具">
+      <svg class="app-logo" viewBox="0 0 24 24" aria-hidden="true">
+        <defs>
+          <linearGradient id="ilMark" x1="2" y1="1" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#ef6a5b"/><stop offset=".55" stop-color="#c0392b"/><stop offset="1" stop-color="#89261c"/>
+          </linearGradient>
+        </defs>
+        <rect width="24" height="24" rx="6.5" fill="url(#ilMark)"/>
+        <rect x=".6" y=".6" width="22.8" height="22.8" rx="6" fill="none" stroke="#fff" stroke-opacity=".22"/>
+        <path d="M5 17h3l2.2-8 2.4 10 2-6H19" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="title-text">INCA Like</span>
+    </div>
+
+    <div class="tb-views" id="modeSwitch" role="group" aria-label="工作模式">
+      <button class="view-switch active" data-mode="online" title="在线标定：连接 ECU，实时读写 RAM 参数">Online</button>
+      <button class="view-switch" data-mode="offline" title="离线标定：导入 A2L + HEX，编辑数据文件">Offline</button>
+    </div>
+
+    <div class="file-chips">
+      <div class="chip-wrap" id="chipWrapA2l">
+        <button class="file-chip empty" id="chipA2l" title="当前 A2L：未导入（点击切换 / 删除）"><b>A2L</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
+        <div class="file-menu hidden" id="fileMenuA2l"></div>
+      </div>
+      <div class="chip-wrap" id="chipWrapHex">
+        <button class="file-chip empty" id="chipHex" title="当前数据：未导入（点击切换 / 删除）"><b>数据</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
+        <div class="file-menu hidden" id="fileMenuHex"></div>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <div class="btn-group" role="group" aria-label="导入">
+        <button class="top-btn" id="btnLoadA2l" title="导入 A2L 数据库（需含真实地址）">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4"/><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg>
+          <span>导入 A2L</span>
+        </button>
+        <button class="top-btn" id="btnLoadHex" title="导入 Intel HEX / S19 数据文件">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
+          <span>导入数据</span>
+        </button>
+      </div>
+      <button class="top-btn bus-btn" id="btnConnect" title="连接 XCP 从站（PCAN / demo）">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v2.8M10 2v2.8"/><path d="M4.4 4.8h7.2v2.4a3.6 3.6 0 0 1-7.2 0z"/><path d="M8 10.8V14"/></svg>
+        <span>Connect</span>
+      </button>
+      <button class="top-btn" id="btnDiag" title="诊断（UDS）：读/写 DID、跑例程 —— 与标定互不影响">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.6l4.7 2.7v5.4L8 13.4 3.3 10.7V5.3z"/><path d="M8 6.2v2.4"/><path d="M8 10.2v.1"/></svg>
+        <span>诊断</span>
+      </button>
+    </div>
+
+    <div class="title-actions">
+      <span class="tb-sep"></span>
+      <div class="dd" id="ddDisplay">
+        <button class="dd-btn" id="btnDisplay" title="显示选项">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3.2M9.2 5H14M2 11h5.6M11.6 11H14"/><circle cx="7.2" cy="5" r="1.7"/><circle cx="9.6" cy="11" r="1.7"/></svg>
+          <span>Display</span><svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
+        </button>
+        <div class="dd-pop hidden" id="ddDisplayPop">
+          <label class="dd-row" title="在曲线上绘制网格"><input type="checkbox" data-opt="grid" checked> 显示网格</label>
+          <label class="dd-row" title="参考值与工作值有差异时高亮"><input type="checkbox" data-opt="diff" checked> 高亮差异</label>
+          <label class="dd-row" title="曲线纵轴按 DBC/A2L 枚举显示含义"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
+        </div>
+      </div>
+      <div class="dd" id="ddAbout">
+        <button class="dd-btn" id="btnAbout" title="关于与帮助">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.7"/><path d="M8 7.3v3.5"/><path d="M8 5.1v.1"/></svg>
+          <span>About</span><svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
+        </button>
+        <div class="dd-pop dd-pop-menu hidden" id="ddAboutPop">
+          <button class="dd-item" id="btnDemo" title="加载内置示例：真实 A2L + HEX 数据">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4v6.2"/><path d="M5.7 6.3 8 8.6l2.3-2.3"/><path d="M3 10.6v1.9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5v-1.9"/></svg><span>示例数据</span>
+          </button>
+          <button class="dd-item" id="btnA2lReport" title="查看当前 A2L 的解析与兼容性报告">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.6h8v10.8H4z"/><path d="M5.8 5.4h4.4"/><path d="M5.8 7.8h4.4"/><path d="M5.8 10.2h2.6"/></svg><span>A2L 兼容性报告…</span>
+          </button>
+          <button class="dd-item" id="btnImportMeasFile" title="导入 CANoe 的 ASC 日志或测量 CSV，与标定量共用时间轴">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 12.6h11.2"/><path d="M3.6 9.4l2.6-3.2 2 2.2 2.2-3.4 1.6 2.2"/></svg><span>导入测量文件（ASC/CSV）…</span>
+          </button>
+          <button class="dd-item" id="btnDatasets" title="保存/切换/对比多份标定数据集（工作页快照）">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.4h10v2.2H3z"/><path d="M3 7.4h10v2.2H3z"/><path d="M3 11.4h10v2.2H3z"/></svg><span>数据集对比…</span>
+          </button>
+          <button class="dd-item" id="btnExportCal" title="把工作页改动导出为标定数据文件（HEX / S19 / BIN），用于刷写">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.6"/><path d="M5.6 6.4 8 8.8l2.4-2.4"/><path d="M3.2 11.2v1.4A1.4 1.4 0 0 0 4.6 14h6.8a1.4 1.4 0 0 0 1.4-1.4v-1.4"/></svg><span>导出标定数据…</span>
+          </button>
+          <button class="dd-item" id="btnSaveSession" title="立即把工作页与选中状态保存到本机浏览器">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.4 2.8h7.4l1.8 1.8v8.6H3.4z"/><path d="M5.6 2.8v3.4h4.4V2.8"/><path d="M5.6 9.4h4.8"/></svg><span>保存工作页</span>
+          </button>
+          <button class="dd-item" id="btnClearSession" title="清除本机浏览器里保存的所有会话（不影响文件）">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 4.4h9.6"/><path d="M5.4 4.4V2.9h5.2v1.5"/><path d="M4.6 4.4l.7 8.6h5.4l.7-8.6"/></svg><span>清除保存的会话…</span>
+          </button>
+          <button class="dd-item" id="btnHelp" title="打开使用说明（可搜索）">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.3C6.8 3.4 5.2 3.1 3.2 3.1v8.1c2 0 3.6.3 4.8 1.2 1.2-.9 2.8-1.2 4.8-1.2V3.1c-2 0-3.6.3-4.8 1.2z"/><path d="M8 4.3v8.1"/></svg><span>工具说明…</span>
+          </button>
+        </div>
+      </div>
+      <span class="volatile hidden" id="volatileTag" title="XCP 写入只改 ECU RAM，断电后丢失；UDS 0x2E 写入是否持久化由 ECU 决定">未固化</span>
+    </div>
+  </header>
+
+  <div class="playbar">
+    <div class="play-controls">
+      <button class="play-btn" id="btnStart"><span class="ic">▶</span> Start</button>
+      <button class="play-btn" id="btnStop"><span class="ic">■</span> Stop</button>
+      <span class="play-sep"></span>
+      <label class="inline">速度 <select id="selSpeed"><option value="1" selected>1×</option><option value="2">2×</option><option value="5">5×</option><option value="all">All data</option></select></label>
+      <label class="inline"><input type="checkbox" id="chkLoop"> 循环</label>
+      <span class="play-sep"></span>
+      <span class="play-info" id="playInfo">就绪 — 点 About ▾ 加载示例数据，或导入 A2L + HEX</span>
+    </div>
+  </div>
+
+  <main class="workspace">
+
+    <aside class="panel tree-panel" id="treePanel">
+      <div class="panel-head">
+        <span class="panel-title">参数树</span>
+        <span class="panel-count" id="treeCount">0 / 0</span>
+        <button class="head-btn" id="btnCollapseTree" title="折叠参数树">‹</button>
+      </div>
+      <div class="panel-tools">
+        <input type="text" id="treeSearch" class="search-box" placeholder="搜索参数名 / 地址 / 符号…" title="模糊搜索参数名、地址与符号名">
+        <button class="mini-btn" id="btnClearSearch" title="清空搜索">×</button>
+      </div>
+      <div class="tree-filter" id="treeFilter">
+        <button class="filter-chip active" data-kind="all" title="显示全部参数">All</button>
+        <button class="filter-chip" data-kind="VALUE" title="只显示标量 VALUE">VALUE</button>
+        <button class="filter-chip" data-kind="VAL_BLK" title="只显示数值块 VAL_BLK">VAL_BLK</button>
+        <button class="filter-chip" data-kind="MEASUREMENT" title="只显示测量变量 MEASUREMENT">MEASUREMENT</button>
+      </div>
+      <div class="tree-body" id="treeBody">
+        <div class="empty-hint">尚未导入数据<br><span class="sub">点右上角 <b>About ▾ → 示例数据</b><br>或导入 A2L + 数据文件</span></div>
+      </div>
+      <div class="tree-foot" id="treeFoot"></div>
+    </aside>
+
+    <div class="resizer" id="resizer1" title="拖动调整参数树宽度（双击复位）"></div>
+
+    <section class="panel editor-panel" id="editorPanel">
+      <div class="panel-head">
+        <span class="panel-title" id="editorTitle">参数编辑区</span>
+        <span class="panel-count" id="editorCount">已选 0</span>
+        <div class="head-actions">
+          <button class="head-btn-text" id="btnImportCfg" title="导入参数配置 CSV（恢复工作页的值）">导入</button>
+          <button class="head-btn-text" id="btnExport" title="导出全部参数表 CSV">导出</button>
+          <button class="head-btn-text" id="btnReadAll" title="从 ECU 回读所有已选参数，并同步到工作页（固化前对账用）">全部回读</button>
+          <button class="head-btn-text primary" id="btnWriteAll" title="一键写入所有已选参数到 ECU RAM">全部写入</button>
+        </div>
+        <button class="head-btn" id="btnCollapseEditor" title="折叠编辑区">‹</button>
+      </div>
+      <div class="editor-body" id="editorBody">
+        <div class="empty-hint">在左侧勾选参数（VALUE / VAL_BLK）<br><span class="sub">勾选后，这里按参数列出可展开的工作页编辑区</span></div>
+      </div>
+      <div class="editor-foot" id="editorFoot"></div>
+    </section>
+
+    <div class="resizer" id="resizer2" title="拖动调整曲线区宽度（双击复位）"></div>
+
+    <section class="panel graphics-panel" id="graphicsPanel">
+      <div class="panel-head">
+        <span class="panel-title">Measurement</span>
+        <div class="graph-tools">
+          <button class="view-toggle active" id="btnViewData" title="数据视图：显示信号名与当前值（默认）">Data</button>
+          <button class="view-toggle" id="btnViewCurve" title="曲线视图：左侧信号列表 + 右侧图像">Curve</button>
+          <span class="tool-sep"></span>
+          <button class="zoom-btn" id="btnCursor1" title="单游标：拖动查看某一时刻的时间与数值">单游标</button>
+          <button class="zoom-btn" id="btnCursor2" title="双游标：测量 A、B 两时刻的间距 Δt">双游标</button>
+          <span class="tool-sep"></span>
+          <button class="zoom-btn" id="btnFit" title="全域适应：时间轴 + 纵轴一起复位">ALL</button>
+          <button class="zoom-btn" id="btnFitX" title="时间轴适应全部数据">X</button>
+          <button class="zoom-btn" id="btnFitY" title="纵轴按可视范围适应">Y</button>
+          <button class="zoom-btn" id="btnFullscreen" title="曲线区全屏，Esc 退出">全屏</button>
+          <span class="tool-sep"></span>
+          <button class="zoom-btn" id="btnImportMeas" title="导入测量信号配置 CSV">导入</button>
+          <button class="zoom-btn" id="btnExportMeas" title="导出测量信号与当前值 CSV">导出</button>
+        </div>
+        <button class="head-btn" id="btnCollapseMeas" title="折叠 Measurement 到左侧">‹</button>
+      </div>
+      <!-- Data 视图（默认）：信号 + 当前值同一表格 -->
+      <div class="meas-data-view" id="measDataView">
+        <table class="val-table" id="measDataTable">
+          <thead><tr><th>信号</th><th>当前值</th><th>地址</th><th>类型</th><th>下限</th><th>上限</th><th></th></tr></thead>
+          <tbody id="measDataBody"></tbody>
+        </table>
+        <div class="canvas-empty" id="measEmpty">勾选左侧 MEASUREMENT 信号<br>即可在此查看信号值</div>
+      </div>
+      <!-- Curve 视图：两栏（信号列表 + 图像），曲线上不再标注信号名 -->
+      <div class="curve-view hidden" id="curveView">
+        <div class="curve-sig-list" id="curveSigList"></div>
+        <div class="resizer resizer-v" id="resizerSig" title="拖动调整信号列表宽度（双击复位）"></div>
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="plot"></canvas>
+          <div class="canvas-empty hidden" id="canvasEmpty">勾选左侧 MEASUREMENT 信号<br>即可在此查看曲线</div>
+        </div>
+      </div>
+      <div class="graphics-footer">
+        <span id="footTime">t = 0.000 s</span>
+        <span class="footer-sep"></span>
+        <span>Begin: <b id="footBegin">—</b></span>
+        <span>End: <b id="footEnd">—</b></span>
+        <span>Div: <b id="footDiv">—</b></span>
+      </div>
+    </section>
+
+    <div class="panel-rail" id="panelRail">
+      <button class="rail-item hidden" id="railTree" title="展开参数树"><span class="rl-arrow">›</span><span class="rl-text">参数树</span></button>
+      <button class="rail-item hidden" id="railEditor" title="展开编辑区"><span class="rl-arrow">›</span><span class="rl-text">参数编辑区</span></button>
+      <button class="rail-item hidden" id="railMeas" title="展开 Measurement"><span class="rl-arrow">›</span><span class="rl-text">Measurement</span></button>
+    </div>
+  </main>
+</div>
+
+<div class="dialog-backdrop hidden" id="helpDialog">
+  <div class="modal-box help-box">
+    <div class="modal-head"><span>工具说明</span><button class="modal-x" id="btnHelpClose" title="关闭">×</button></div>
+    <div class="help-search-row"><input type="text" id="helpSearch" placeholder="搜索功能，如「参考页」「差异」「曲线」…" title="支持子序列模糊匹配"><span id="helpCount"></span></div>
+    <div class="help-list" id="helpList"></div>
+  </div>
+</div>
+
+<div class="dialog-backdrop hidden" id="a2lReportDialog">
+  <div class="modal-box report-box">
+    <div class="modal-head"><span>A2L 兼容性报告</span><button class="modal-x" id="btnReportClose" title="关闭">×</button></div>
+    <div class="report-body" id="reportBody"></div>
+    <div class="modal-foot"><button class="top-btn ghost" id="btnReportOk">关闭</button></div>
+  </div>
+</div>
+<div class="dialog-backdrop hidden" id="dsDialog">
+  <div class="modal-box ds-box">
+    <div class="modal-head"><span>数据集</span><button class="modal-x" id="btnDsClose" title="关闭">×</button></div>
+    <div class="ds-toolbar">
+      <input type="text" id="dsName" class="ds-name" placeholder="数据集名称（留空自动命名）">
+      <button class="top-btn primary" id="btnDsSave">保存当前工作页</button>
+      <button class="zoom-btn" id="btnDsCompare">对比 A ↔ B</button>
+      <button class="zoom-btn" id="btnDsExport" title="把 A/B 差异导出为 CSV">导出差异</button>
+      <button class="zoom-btn" id="btnDsDump" title="把所有数据集备份成 .json（可归档 / 换机）">备份全部</button>
+      <button class="zoom-btn" id="btnDsLoad" title="从 .json 恢复数据集">恢复备份</button>
+      <input type="file" id="dsFile" accept=".json" hidden>
+    </div>
+    <div class="ds-list" id="dsList"></div>
+    <div class="ds-diff" id="dsDiff"><div class="ds-diff-empty">选中两行（A / B）后点「对比」<br>这里会列出逐参数的差异</div></div>
+    <div class="modal-foot">
+      <span class="diag-note" id="dsNote">数据集 = 工作页的一份快照，只存修改值，不存文件。</span>
+      <button class="top-btn ghost" id="btnDsOk">关闭</button>
+    </div>
+  </div>
+</div>
+<div class="dialog-backdrop hidden" id="calExportDialog">
+  <div class="modal-box import-box">
+    <div class="modal-head"><span>导出标定数据</span><button class="modal-x" id="btnCalClose" title="关闭">×</button></div>
+    <div class="import-body">
+      <p id="calSummary">—</p>
+      <label class="cal-row">格式
+        <select id="calFormat">
+          <option value="hex">Intel HEX（.hex）</option>
+          <option value="s19">Motorola S19（.s19）</option>
+          <option value="bin">原始 BIN（.bin）</option>
+        </select>
+      </label>
+      <label class="cal-row">范围
+        <select id="calScope">
+          <option value="changes">仅被修改的参数（推荐）</option>
+          <option value="segment">整个标定段（需已载入数据文件作基线）</option>
+          <option value="whole">整文件（以已载入文件为底，替换标定段）</option>
+        </select>
+      </label>
+      <p class="form-note cal-note" id="calNote">—</p>
+    </div>
+    <div class="modal-foot">
+      <button class="top-btn" id="btnCalCancel">取消</button>
+      <button class="top-btn primary" id="btnCalOk">导出</button>
+    </div>
+  </div>
+</div>
+<div class="dialog-backdrop hidden" id="diagDialog">
+  <div class="modal-box diag-box">
+    <div class="modal-head"><span>诊断 · UDS</span>
+      <button class="modal-x" id="btnDiagClose" title="关闭">×</button></div>
+    <div class="diag-conn">
+      <label>接口 <select id="diagIface"><option value="demo" selected>demo（内置 ECU）</option><option value="pcan">PCAN</option></select></label>
+      <label>请求 ID <input type="text" id="diagReq" value="0x7E0" title="Tester → ECU"></label>
+      <label>响应 ID <input type="text" id="diagResp" value="0x7E8" title="ECU → Tester"></label>
+      <button class="top-btn primary" id="btnDiagConnect">连接</button>
+      <button class="top-btn ghost" id="btnDiagDisconnect" title="断开诊断会话" disabled>断开</button>
+      <span class="diag-status" id="diagStatus">未连接</span>
+    </div>
+    <div class="diag-flash">
+      <label class="flash-file-label">刷写文件
+        <input type="file" id="flashFile" accept=".hex,.s19,.bin" hidden>
+        <span class="flash-pick" id="flashPick">选择文件</span>
+      </label>
+      <label>基址 <input type="text" id="flashAddr" value="0xA0CF0000"></label>
+      <button class="zoom-btn" id="btnFlashStart" title="0x34 请求下载 → 0x36 传输 → 0x37 结束">开始刷写</button>
+      <div class="flash-track"><div class="flash-bar" id="flashBar"></div></div>
+      <span class="flash-status" id="flashStatus">未选择文件</span>
+    </div>
+    <div class="did-toolbar">
+      <input type="text" id="didAddInput" class="did-add" placeholder="DID 十六进制，如 F190">
+      <button class="zoom-btn" id="btnDidAdd" title="把该 DID 加入列表">添加</button>
+      <button class="zoom-btn" id="btnDidReadAll" title="依次读取列表里所有 DID">全部读取</button>
+      <button class="zoom-btn" id="btnDidRoutine" title="0x31 例程控制：运行测试例程 0x0203">测试例程</button>
+      <button class="zoom-btn" id="btnDidImport" title="从 CSV 导入 DID 表（id,name,type,writable）">导入 DID</button>
+      <button class="zoom-btn" id="btnDidExport" title="把当前 DID 表导出为 CSV">导出 DID</button>
+      <input type="file" id="didFile" accept=".csv,.txt" hidden>
+      <label class="did-poll"><input type="checkbox" id="didPoll"> 周期刷新 500 ms</label>
+    </div>
+    <div class="did-list" id="didList"></div>
+    <div class="modal-foot">
+      <span class="diag-note">诊断与标定互不影响；UDS 是 DID 级，不能替代按地址的标定读写。</span>
+      <button class="top-btn ghost" id="btnDiagOk">关闭</button>
+    </div>
+  </div>
+</div>
+<div class="dialog-backdrop hidden" id="connectDialog">
+  <div class="modal-box">
+    <div class="modal-head"><span>连接 XCP 从站</span><button class="modal-x" id="btnConnClose" title="关闭">×</button></div>
+    <div class="form-body">
+      <label>接口 <select id="connIface"><option value="demo" selected>demo (内置模拟从站)</option><option value="pcan">PCAN (python-can)</option></select></label>
+      <label>通道 <input type="text" id="connChannel" value="PCAN_USBBUS1" title="PCAN 通道名"></label>
+      <label>波特率 <input type="number" id="connBaud" value="500000" step="1000"></label>
+      <label>Master ID <input type="text" id="connMaster" value="0x671" title="主机 → ECU 的 CAN ID（XCP 时为主机 CTO）"></label>
+      <label>Slave ID <input type="text" id="connSlave" value="0x676" title="ECU → 主机的 CAN ID（UDS 时为响应 ID）"></label>
+      <p class="form-note">标定通道 = XCP。默认值来自 BE11_ZCU_DEMO 参考工程；写入只改 ECU RAM，断电丢失。</p>
+    </div>
+    <div class="modal-foot"><button class="top-btn" id="btnConnCancel">取消</button><button class="top-btn primary" id="btnConnOk">连接</button></div>
+  </div>
+</div>
+
+<div class="dialog-backdrop hidden" id="importDialog">
+  <div class="modal-box import-box">
+    <div class="modal-head"><span id="importTitle">导入方式</span><button class="modal-x" id="btnImportClose" title="关闭">×</button></div>
+    <div class="import-body">
+      <p id="importMsg">请选择如何处理现有数据：</p>
+      <div class="import-choices">
+        <button class="import-choice" id="btnImportAppend">
+          <b>追加</b><span>保留当前数据，把文件中的项合并进来</span>
+        </button>
+        <button class="import-choice" id="btnImportOverwrite">
+          <b>覆盖</b><span>清空当前数据，只保留文件中的项</span>
+        </button>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="top-btn" id="btnImportCancel">取消</button></div>
+  </div>
+</div>
+<div class="toast hidden" id="toast"></div>
+<div class="tooltip hidden" id="tooltip"></div>
+
+<input type="file" id="fileA2l" accept=".a2l" hidden>
+<input type="file" id="fileHex" accept=".hex,.s19,.csv" hidden>
+<input type="file" id="fileCfg" accept=".csv" hidden>
+<input type="file" id="fileMeas" accept=".csv" hidden>
+<input type="file" id="fileMeasRec" accept=".asc,.csv,.txt" hidden>
+
+<script src="parsers.js"></script>
+<script src="xcp.js"></script>
+<script src="uds.js"></script>
+<script src="exporters.js"></script>
+<script src="measurefiles.js"></script>
+<script src="demo-data.js"></script>
+<script src="live.js"></script>
+<script src="graphics.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+# Demo 从站运行在前端，不需要这些依赖。
+# 只有接真实 PCAN 时才需要：
+websockets>=11
+python-can>=4.3
