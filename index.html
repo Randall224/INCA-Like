@@ -86,7 +86,7 @@
           <button class="dd-item" id="btnA2lReport" title="查看当前 A2L 的解析与兼容性报告">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.6h8v10.8H4z"/><path d="M5.8 5.4h4.4"/><path d="M5.8 7.8h4.4"/><path d="M5.8 10.2h2.6"/></svg><span>A2L 兼容性报告…</span>
           </button>
-          <button class="dd-item" id="btnImportMeasFile" title="导入 CANoe 的 ASC 日志或测量 CSV，与标定量共用时间轴">
+          <button class="dd-item" id="btnImportMeasFile" title="导入 ASC 日志或测量 CSV，与标定量共用时间轴">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 12.6h11.2"/><path d="M3.6 9.4l2.6-3.2 2 2.2 2.2-3.4 1.6 2.2"/></svg><span>导入测量文件（ASC/CSV）…</span>
           </button>
           <button class="dd-item" id="btnDatasets" title="保存/切换/对比多份标定数据集（工作页快照）">
@@ -332,7 +332,7 @@
       <label>波特率 <input type="number" id="connBaud" value="500000" step="1000"></label>
       <label>Master ID <input type="text" id="connMaster" value="0x671" title="主机 → ECU 的 CAN ID（XCP 时为主机 CTO）"></label>
       <label>Slave ID <input type="text" id="connSlave" value="0x676" title="ECU → 主机的 CAN ID（UDS 时为响应 ID）"></label>
-      <p class="form-note">标定通道 = XCP。默认值来自 BE11_ZCU_DEMO 参考工程；写入只改 ECU RAM，断电丢失。</p>
+      <p class="form-note">标定通道 = XCP。CAN ID / 波特率从 A2L 读取；写入只改 ECU RAM，断电丢失。</p>
     </div>
     <div class="modal-foot"><button class="top-btn" id="btnConnCancel">取消</button><button class="top-btn primary" id="btnConnOk">连接</button></div>
   </div>

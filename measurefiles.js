@@ -1,7 +1,7 @@
 /* measurefiles.js — import measurement recordings so calibration curves and bus
    signals can share one time axis. Deliberately NOT a bus analyser: DBC decoding
-   belongs to CANoe_Like; here we only need plottable series.
-   Supported: Vector ASC logs and measurement CSV (one time column + numeric columns). */
+   only plottable series are needed here.
+   Supported: ASC logs and measurement CSV (one time column + numeric columns). */
 (function (global) {
   'use strict';
 
@@ -15,7 +15,7 @@
     return points.map(function (p) { return { t: p.t - t0, v: p.v }; });
   }
 
-  /* Vector ASC: "0.123456 1  1A0  Rx  d 8 12 34 ..." */
+  /* ASC log: "0.123456 1  1A0  Rx  d 8 12 34 ..." */
   function parseAsc(text, opts) {
     opts = opts || {};
     var byId = {}, order = [], lines = text.split(/\r?\n/), t0 = null;

@@ -309,7 +309,7 @@
       }
     }
 
-    // hover: only the channel under the pointer (CANoe style), plus a readout
+    // hover: only the channel under the pointer, plus a readout
     if (self.hoverT !== null && self.hoverY !== null && self.dragCursor === null &&
         !(self.cursorMode === 1 && self.cursors.length === 1) &&
         self.hoverT >= self.viewStart && self.hoverT <= self.viewEnd) {

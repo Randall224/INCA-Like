@@ -54,12 +54,12 @@
     { cat: '编辑区', title: '参考页 / 工作页', body: '参考页来自 HEX，只读；你的修改落在工作页。两列同时显示，差异行高亮（可在 Display ▾ 关闭）。这是 INCA / TSMaster 的通用防呆模型。' },
     { cat: '编辑区', title: '参考值从哪来', body: '参考页直接读 HEX 的实际字节。地址在文件里没有覆盖、或该参数全部为 0xFF 时标 N/A（不臆造值）；若整个标定段 >95% 为 0x00，判定为空白标定区，整段按 N/A 处理。0 是合法值，不会因为等于 0 就被藏起来。' },
     { cat: '编辑区', title: '导出 CSV', body: '点「导出 CSV」把参数表导出为 11 列：名称 / 地址 / 类型 / 参考值 / 工作值 / 下限 / 上限 / 单位 / 转换 / 符号 / 状态。服务后续数据集对比。' },
-    { cat: '测量', title: '导入测量文件（ASC/CSV）', body: 'About ▾ → 导入测量文件：Vector ASC 按 CAN ID 各成一条曲线（默认取前两字节大端 u16），测量 CSV 按列名成曲线。导入后时间轴统一从 0 对齐，可与 XCP/DAQ 曲线同屏对照。DBC 级解码仍归 CANoe_Like。' },
+    { cat: '测量', title: '导入测量文件（ASC/CSV）', body: 'About ▾ → 导入测量文件：ASC 日志按 CAN ID 各成一条曲线（默认取前两字节大端 u16），测量 CSV 按列名成曲线。导入后时间轴统一从 0 对齐，可与 XCP/DAQ 曲线同屏对照。' },
     { cat: '编辑区', title: '同时打开多份 A2L', body: '导入过的每份 A2L 都会保留自己的参数集与工作页。点顶栏 A2L chip → 已导入列表 → 选另一份即切换（工作页、选中状态各自独立），用于对比新旧构建，不必反复重新导入。' },
     { cat: '编辑区', title: '在线调完怎么固化', body: 'XCP 连接后逐步写入 RAM 调参 → 点「全部回读」把 ECU 当前值同步进工作页（固化前对账）→ 导出范围选「整文件」，以生产用的 HEX/S19 为底替换标定段 → 得到可直接给刷写工具的新文件，刷一次即固化。' },
     { cat: '编辑区', title: '撤销 / 重做', body: 'Ctrl+Z 撤销一步，Ctrl+Shift+Z 或 Ctrl+Y 重做（焦点在输入框内时用浏览器自带的撤销）。只记录工作页的改动快照，最多 60 步。' },
     { cat: '数据集', title: '保存与对比', body: 'About ▾ → 数据集对比…：把当前工作页存成命名快照（只存修改值），可随时「应用」切回。勾选 A / B 两份后点「对比 A ↔ B」，列出 不同 / 仅 A 有 / 仅 B 有 三类差异与 Δ，可导出 CSV。' },
-    { cat: '在线', title: '标定连接（XCP）', body: '顶栏 Connect 只建立标定通道 = XCP。接口可选 demo（内置模拟，无需硬件）或 pcan（本机桥接，需 python bridge/manager.py）。默认 0x671 / 0x676 / 500000，来自 BE11_ZCU_DEMO 参考工程。没有 XCP 的 ECU 用不了这条通道——请走离线标定，或只用诊断读 DID。' },
+    { cat: '在线', title: '标定连接（XCP）', body: '顶栏 Connect 只建立标定通道 = XCP。接口可选 demo（内置模拟，无需硬件）或 pcan（本机桥接，需 python bridge/manager.py）。CAN ID / 波特率从 A2L 读取，可在连接对话框改。没有 XCP 的 ECU 用不了这条通道——请走离线标定，或只用诊断读 DID。' },
     { cat: '在线', title: '诊断（UDS，独立入口）', body: '顶栏「诊断」是与标定分开的窗口：0x22 读 DID、0x2E 写 DID、0x31 例程、500ms 周期刷新。它不参与标定，也不能按 A2L 地址读写参数。连接诊断会自动断开标定连接（同一 CAN 通道只能有一个会话）。demo 提供中性示例 DID。' },
     { cat: '在线', title: 'XCP 写入只改 RAM', body: 'DOWNLOAD 写的是 ECU RAM，断电即丢失。顶栏「未固化」标记常驻；断开时弹提示。真正固化需 UDS 刷写（当前只留接口，未实现）。写入前校验地址在 CALROM 可写段。' },
     { cat: '曲线', title: '勾选 MEASUREMENT', body: '在参数树筛选 MEASUREMENT，点行即可把它加入曲线。每个信号一个通道，独立纵轴；颜色按加入顺序分配。' },
@@ -347,7 +347,7 @@
 
   /* ---------- measurement recordings (ASC / CSV) ----------
      Lets calibration parameters and bus signals share one time axis. Files are
-     only plotted; DBC-level decoding stays in CANoe_Like. */
+     only plotted. */
   function importMeasureFile(file) {
     var rd = new FileReader();
     rd.onload = function () {
