@@ -45,7 +45,7 @@ def exercise(page, base, fail_open):
                              headers={"Content-Type": "application/json"}), timeout=7) as r:
             return json.load(r)
 
-    def xcp(rate=500000, master=0x671, success=True):
+    def xcp(rate=250000, master=0x520, success=True):
         page.click("#btnConnect")
         page.select_option("#connIface", "pcan")
         page.fill("#connBaud", str(rate))
@@ -59,13 +59,13 @@ def exercise(page, base, fail_open):
 
     page.goto(base)
     xcp()
-    assert not api("/start", {"channel": "PCAN_USBBUS1", "baud": 500000})["ok"]
+    assert not api("/start", {"channel": "PCAN_USBBUS1", "baud": 250000})["ok"]
     assert not api("/stop", {"owner": "another-session"})["ok"]
     assert page.evaluate("Live.protocol()") == "xcp"
     page.click("#btnConnect")
     xcp()
     page.click("#btnConnect")
-    xcp(250000, 0x681)
+    xcp(500000, 0x530)
     page.click("#btnDiag")
     page.select_option("#diagIface", "pcan")
     page.click("#btnDiagConnect")

@@ -7,7 +7,7 @@
 **离线 / demo 在线（推荐，零依赖）**
 
 ```bash
-cd E:/Projects/INCA_Like
+cd INCA-Like
 python -m http.server 8767
 # 浏览器打开 http://127.0.0.1:8767/
 ```
@@ -23,7 +23,7 @@ python bridge/manager.py                  # 托管页面 + 按需拉起桥接
 
 浏览器里点 Connect → 接口选 `pcan`，填通道（默认 `PCAN_USBBUS1`）、波特率、Master/Slave ID，管理器会自动启动 `bridge/pcan_bridge.py`。PCAN 驱动需安装 PEAK 的 PCAN-Basic。
 
-**示例数据**：`About ▾ → 示例数据` 载入真实 A2L + HEX 派生的演示数据（140 个标定量 / 400 个测量量），无需自己的文件即可体验全部功能。
+**示例数据**：从 About ▾ → 示例数据打开虚拟灯光台。开关、亮度、曲线、二维表与测量信号均为合成；参考镜像和模拟从站采用同一组初始字节。
 
 ## 功能总览
 
@@ -125,8 +125,8 @@ A2L 必须是经 `a2ltool` 从 ELF 更新过地址的版本；地址全为 `0x00
 | `live.js` | 会话层：XCP/UDS 连接管理、读写、DAQ、刷写 |
 | `graphics.js` | Canvas 曲线：多通道、游标、缩放、框选 |
 | `app.js` | 全部界面逻辑：三栏联动、编辑区、数据集、帮助系统 |
-| `demo-data.js` | 从真实 A2L + HEX 派生的演示数据（生成物） |
-| `tools/gen-demo.js` | 从本地原始文件重新生成 `demo-data.js` |
+| `demo-data.js` | 可重建的合成灯光台数据与 Intel HEX 镜像 |
+| `tools/gen-demo.js` | 运行 `node tools/gen-demo.js` 重建公共示例；不读取外部标定文件 |
 | `bridge/manager.py` | 本地管理器：托管页面、按需启动/停止 PCAN 桥接（标准库） |
 | `bridge/pcan_bridge.py` | WebSocket ↔ PCAN：XCP 转发 + UDS ISO-TP（0x78 等待）+ 采集订阅 |
 
@@ -135,7 +135,7 @@ A2L 必须是经 `a2ltool` 从 ELF 更新过地址的版本；地址全为 `0x00
 CDP 断言脚本位于 `.tmp/`（不入库），针对浏览器实例（`--remote-debugging-port=9223`）逐个运行，共 24 套约 480 项断言，覆盖：解析、编辑、在线读写、采集订阅、UDS/DID、常规刷写流程（含 0x78）、数据集、导出、撤销、持久化、布局与界面细节。
 
 ```bash
-cd .tmp && node deep-check.js          # 例
+cd INCA-Like
 node sim-bridge-check.js               # 模拟桥验证采集订阅链路
 node flash2-check.js                   # 常规刷写流程（0x27/0x31/0x78）
 ```
@@ -146,4 +146,4 @@ node flash2-check.js                   # 常规刷写流程（0x27/0x31/0x78）
 - 真机刷写的 `0x27` 密钥算法与 `0x31` 擦除 RID 需按 ECU 规范配置；
 - 无标准 XCP DAQ list（浏览器经桥发送 `SHORT_UPLOAD` 轮询）；
 - A2L 兼容性以 Simulink 生成 + 一份标准布局样本为准，其它工具链导出可能需要补规则；
-- 原始数据文件（`.a2l` / `.hex` / `.s19`）不入库；`demo-data.js` 是派生数据，可入库。
+- 原始数据文件（`.a2l` / `.hex` / `.s19`）不入库；`demo-data.js` 只由合成生成器生成。私有转换请运行 `node tools/convert-local.js input.a2l input.hex /path/outside/checkout/private.js`，输出须为仓库外的新文件。

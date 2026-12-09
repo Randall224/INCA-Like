@@ -125,9 +125,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/bridge/start":
             return self._json(start_bridge(
                 body.get("channel", "PCAN_USBBUS1"),
-                int(body.get("baud", 500000)),
-                body.get("master", "0x671"),
-                body.get("slave", "0x676"),
+                int(body.get("baud", 250000)),
+                body.get("master", "0x520"),
+                body.get("slave", "0x525"),
                 body.get("mode", "xcp"),
                 body.get("req", "0x7E0"),
                 body.get("resp", "0x7E8")))

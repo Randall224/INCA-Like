@@ -46,7 +46,7 @@
   };
 
   var HELP = [
-    { cat: '快速开始', title: '加载示例数据', body: '点 About ▾ → 示例数据，载入真实 A2L + HEX 解析结果（140 个标定量 / 400 个测量量）。参考页来自 HEX，工作页首次为 A2L 范围内的模拟值。' },
+    { cat: '快速开始', title: '加载示例数据', body: '点 About ▾ → 示例数据，载入合成灯光台的参数、轴点和测量信号。参考页取自生成的 HEX。' },
     { cat: '快速开始', title: '导入自己的 A2L 与 HEX', body: '先导入 A2L，再导入 Intel HEX / S19。A2L 必须是 Simulink 生成后经 a2ltool 从 ELF 更新过地址的 updated 版；地址全是 0x0000 的占位符版会被拒绝。' },
     { cat: '模式', title: 'Online / Offline 模式', body: 'Offline：对 A2L + HEX 数据文件做离线编辑，导出 CSV。Online：连 XCP 从站，读写 ECU RAM 参数并采集 Measurement。默认 Online，但首版先交付离线数据层。' },
     { cat: '参数树', title: '搜索与筛选', body: '搜索框按子序列模糊匹配参数名 / 地址 / 符号名；下方 chip 可筛选 VALUE / VAL_BLK / MEASUREMENT。命中数显示在栏底。' },
@@ -852,11 +852,11 @@
     if (!d) { toast('示例数据未找到（demo-data.js 缺失）', 'err'); return; }
     stashA2l();
     if (state.connected) disconnectDemo();
-    state.image = null; state.blankBase = false;
+    state.image = P.parseHex(d.referenceHex, 'intel'); state.blankBase = false;
     state.chars = d.characteristics.map(function (c) { return Object.assign({}, c); });
     state.meas = d.measurements.slice();
     state.totalMeas = d.totalMeasurements;
-    state.model = { meta: d.meta, compuMethods: d.compuMethods, recordLayouts: d.recordLayouts, memorySegments: d.meta.memorySegments };
+    state.model = { syntheticDemo: true, axisPts: d.axisPts, meta: d.meta, compuMethods: d.compuMethods, recordLayouts: d.recordLayouts, memorySegments: d.meta.memorySegments };
     state.edits = {};
     state.livePoints = {};
     state.selectedChars.clear(); state.openChars.clear(); state.collapsedGroups.clear();
@@ -869,7 +869,7 @@
       compat: { notes: [] },
       counts: {
         chars: d.characteristics.length, meas: d.totalMeasurements,
-        axes: 0, compu: Object.keys(d.compuMethods || {}).length,
+        axes: Object.keys(d.axisPts).length, compu: Object.keys(d.compuMethods || {}).length,
         layouts: Object.keys(d.recordLayouts || {}).length,
         segments: (d.meta.memorySegments || []).length, placeholders: 0
       }
@@ -888,7 +888,7 @@
     generateDemoSignals();
     stashA2l();
     $('playInfo').textContent = '示例：' + state.chars.length + ' 标定量 / ' + state.totalMeas + ' 测量量 · 参考页 N/A ' + state.warningCount + ' 项';
-    toast('已加载示例数据（真实 A2L + HEX 解析结果）' +
+    toast('已加载示例数据（合成灯光台）' +
       (restoredDemo ? ' · 已恢复上次会话 ' + restoredDemo + ' 项' : ''), 'ok');
   }
 
@@ -2058,14 +2058,14 @@
     var cfg = {
       iface: iface,
       channel: $('connChannel').value,
-      baud: parseInt($('connBaud').value, 10) || 500000,
-      master: parseInt($('connMaster').value, 16) || 0x671,
-      slave: parseInt($('connSlave').value, 16) || 0x676,
+      baud: parseInt($('connBaud').value, 10) || 250000,
+      master: parseInt($('connMaster').value, 16) || 0x520,
+      slave: parseInt($('connSlave').value, 16) || 0x525,
       wsUrl: 'ws://127.0.0.1:8770/xcp'
     };
     setStatus('connecting', 'Connecting');
     $('playInfo').textContent = '正在建立 XCP 会话…';
-    Live.connect(cfg, { measurements: state.meas, characteristics: state.chars, littleEndian: isLittleEndian() })
+    Live.connect(cfg, { measurements: state.meas, characteristics: state.chars, reference: state.model && state.model.syntheticDemo && state.image, littleEndian: isLittleEndian() })
       .then(function (info) {
         if (project !== state.model || state.mode !== 'online') { Live.disconnect(); setStatus('', 'Offline'); return; }
         state.connected = true;

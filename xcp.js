@@ -64,6 +64,9 @@
       var v = c.r == null ? 0 : c.r;
       self._store(c.a, size, v, c.dt, c.byteOrder);
     });
+    if (opts.reference) opts.reference.segments.forEach(function (segment) {
+      self.write(segment.start, segment.bytes);
+    });
   };
   DemoSlave.prototype._store = function (addr, size, value, dt, order) {
     var bytes = new Uint8Array(size), dv = new DataView(bytes.buffer);

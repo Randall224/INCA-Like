@@ -156,7 +156,7 @@
       if (b.length < 4) return;
       // ASAP2: Name LongId PRG_TYPE MEMORY_TYPE [ATTRIBUTE] ADDRESS SIZE
       // ATTRIBUTE (INTERN / EXTERN) is optional — skipping it shifted every
-      // address by one field (MEARAM length read as 0x70000000).
+      // address and size by one field.
       var nums = [];
       for (var i = 0; i < b.length; i++) if (b[i].t === 'num') nums.push(b[i]);
       var attr = '';
@@ -281,7 +281,7 @@
         // ASAP2 header is Name LongId Datatype Conversion Lower Upper, but some
         // generators prepend extra numbers, so take the LAST two before the first
         // attribute keyword. Taking the first two picked up placeholders
-        // (ABSactive "" UBYTE CM 0 0 0 255 → lower 0 / upper 0).
+        // Some producers insert numeric placeholders before the limits.
         var mn = headerNums(b, (mCm >= 0 ? mCm : 3) + 1);
         if (mn.length >= 4) mn = mn.slice(-2);
         if (mn.length >= 2) { o.lower = mn[0].n; o.upper = mn[1].n; }
@@ -412,8 +412,7 @@
       var addr = parseInt(line.slice(3, 7), 16);
       var type = parseInt(line.slice(7, 9), 16);
       var data = line.slice(9, 9 + count * 2);
-      // NOTE: << on values above 0x7FFF yields a signed int32 (0xA0CF0000
-      // becomes negative), which silently produced negative addresses.
+      // Keep upper addresses unsigned when promoting the extended address.
       if (type === 0x04) { base = (parseInt(data, 16) << 16) >>> 0; return; }
       if (type === 0x02) { base = (parseInt(data, 16) << 4) >>> 0; return; }
       if (type === 0x01 || type === 0x05) return;

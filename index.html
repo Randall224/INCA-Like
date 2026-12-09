@@ -80,7 +80,7 @@
           <span>About</span><svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
         </button>
         <div class="dd-pop dd-pop-menu hidden" id="ddAboutPop">
-          <button class="dd-item" id="btnDemo" title="加载内置示例：真实 A2L + HEX 数据">
+          <button class="dd-item" id="btnDemo" title="加载内置示例：纯合成灯光台数据">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4v6.2"/><path d="M5.7 6.3 8 8.6l2.3-2.3"/><path d="M3 10.6v1.9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5v-1.9"/></svg><span>示例数据</span>
           </button>
           <button class="dd-item" id="btnA2lReport" title="查看当前 A2L 的解析与兼容性报告">
@@ -301,7 +301,7 @@
         <input type="file" id="flashFile" accept=".hex,.s19,.bin" hidden>
         <span class="flash-pick" id="flashPick">选择文件</span>
       </label>
-      <label>基址 <input type="text" id="flashAddr" value="0xA0CF0000"></label>
+      <label>基址 <input type="text" id="flashAddr" value="0x00003200"></label>
       <button class="zoom-btn" id="btnFlashStart" title="0x34 请求下载 → 0x36 传输 → 0x37 结束">开始刷写</button>
       <div class="flash-track"><div class="flash-bar" id="flashBar"></div></div>
       <span class="flash-status" id="flashStatus">未选择文件</span>
@@ -329,9 +329,9 @@
     <div class="form-body">
       <label>接口 <select id="connIface"><option value="demo" selected>demo (内置模拟从站)</option><option value="pcan">PCAN (python-can)</option></select></label>
       <label>通道 <input type="text" id="connChannel" value="PCAN_USBBUS1" title="PCAN 通道名"></label>
-      <label>波特率 <input type="number" id="connBaud" value="500000" step="1000"></label>
-      <label>Master ID <input type="text" id="connMaster" value="0x671" title="主机 → ECU 的 CAN ID（XCP 时为主机 CTO）"></label>
-      <label>Slave ID <input type="text" id="connSlave" value="0x676" title="ECU → 主机的 CAN ID（UDS 时为响应 ID）"></label>
+      <label>波特率 <input type="number" id="connBaud" value="250000" step="1000"></label>
+      <label>Master ID <input type="text" id="connMaster" value="0x520" title="主机 → ECU 的 CAN ID（XCP 时为主机 CTO）"></label>
+      <label>Slave ID <input type="text" id="connSlave" value="0x525" title="ECU → 主机的 CAN ID（UDS 时为响应 ID）"></label>
       <p class="form-note">标定通道 = XCP。CAN ID / 波特率从 A2L 读取；写入只改 ECU RAM，断电丢失。</p>
     </div>
     <div class="modal-foot"><button class="top-btn" id="btnConnCancel">取消</button><button class="top-btn primary" id="btnConnOk">连接</button></div>

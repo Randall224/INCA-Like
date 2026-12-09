@@ -100,14 +100,14 @@
   // semantics — replace them with your own list when you connect a real ECU.
   var DID_DEFS = [
     { id: 0xF186, name: '当前诊断会话', type: 'u8', val: 1 },
-    { id: 0xF187, name: '零件号', type: 'ascii', val: 'DEMO-PART-001' },
-    { id: 0xF188, name: '软件编号', type: 'ascii', val: 'SW-0.0.0-DEMO' },
-    { id: 0xF18A, name: '供应商代码', type: 'ascii', val: 'DEMO-SUPPLIER' },
-    { id: 0xF18C, name: '序列号', type: 'ascii', val: 'SN0000000000001' },
-    { id: 0xF190, name: 'VIN', type: 'ascii', val: 'LGXC0000000000000' },
-    { id: 0xF195, name: '软件版本', type: 'ascii', val: 'V1.0.0' },
+    { id: 0xF187, name: '零件号', type: 'ascii', val: 'TABLE-PART-01' },
+    { id: 0xF188, name: '软件编号', type: 'ascii', val: 'TABLE-SIM' },
+    { id: 0xF18A, name: '供应商代码', type: 'ascii', val: 'SYNTH' },
+    { id: 0xF18C, name: '序列号', type: 'ascii', val: 'VIRTUAL-0001' },
+    { id: 0xF190, name: 'VIN', type: 'ascii', val: 'TEST0000000000001' },
+    { id: 0xF195, name: '软件版本', type: 'ascii', val: 'SIM-1' },
     { id: 0xF1A0, name: '测试可写量 (u16)', type: 'u16', val: 0, writable: true },
-    { id: 0xF1A1, name: '测试可写量 (ascii)', type: 'ascii', val: 'ABC', writable: true },
+    { id: 0xF1A1, name: '测试可写量 (ascii)', type: 'ascii', val: 'TEST', writable: true },
     { id: 0xF1B0, name: '动态量 A (f32)', type: 'f32', dyn: 'sin' },
     { id: 0xF1B1, name: '动态计数 (u16)', type: 'u16', dyn: 'seq' },
     { id: 0xF1B2, name: '动态量 B (f32)', type: 'f32', dyn: 'cos' }
