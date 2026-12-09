@@ -70,7 +70,7 @@
       var sEnd = s.start + s.bytes.length;
       if (sEnd <= start || s.start >= end) return;
       var from = Math.max(s.start, start), to = Math.min(sEnd, end);
-      out.push({ addr: from, bytes: s.bytes.subarray(from - s.start, to - s.start) });
+      out.push({ addr: from, bytes: new Uint8Array(s.bytes.subarray(from - s.start, to - s.start)) });
     });
     return mergeChunks(out);
   }
@@ -82,7 +82,7 @@
     opts = opts || {};
     var base = [];
     (image && image.segments ? image.segments : []).forEach(function (sg) {
-      base.push({ addr: sg.start >>> 0, bytes: sg.bytes });
+      base.push({ addr: sg.start >>> 0, bytes: new Uint8Array(sg.bytes) });
     });
     var e = collect(chars, edits, opts);
     var kept = e.chunks.filter(function (c) {
