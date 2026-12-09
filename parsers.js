@@ -397,7 +397,7 @@
         var count = parseInt(hex.slice(0, 2), 16);
         var addrLen = type === '1' ? 2 : type === '2' ? 3 : 4;
         var addr = parseInt(hex.slice(2, 2 + addrLen * 2), 16);
-        var dataHex = hex.slice(2 + addrLen * 2, 2 + count * 2);
+        var dataHex = hex.slice(2 + addrLen * 2, count * 2);
         var bytes = new Uint8Array(dataHex.length / 2);
         for (var i = 0; i < bytes.length; i++) bytes[i] = parseInt(dataHex.substr(i * 2, 2), 16);
         img.add(addr, bytes);

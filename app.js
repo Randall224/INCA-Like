@@ -160,6 +160,7 @@
   function sessionId() {
     var m = state.model;
     if (!m || !state.chars.length) return null;
+    if (m.sessionFingerprint) return state.currentA2l + '|file|' + m.sessionFingerprint;
     return (state.currentA2l || 'unknown') + '|' + state.chars.length + '|' + (state.totalMeas || 0);
   }
   function markDirty() { state.dirty = true; }
@@ -801,7 +802,9 @@
      compare two databases (e.g. old/new build) without re-importing. */
   function stashA2l() {
     if (!state.currentA2l || !state.chars.length) return;
-    state.models[state.currentA2l] = {
+    if (state.dirty) saveSession(true);
+    state.models[state.model.menuName || state.currentA2l] = {
+      filename: state.currentA2l,
       chars: state.chars, meas: state.meas, totalMeas: state.totalMeas,
       model: state.model, report: state.a2lReport, image: state.image, blankBase: state.blankBase,
       hexName: $('chipHex').querySelector('.fc-name').textContent, warningCount: state.warningCount,
@@ -820,13 +823,13 @@
   function switchA2l(name) {
     var m = state.models[name];
     if (!m) { toast('这份 A2L 需要重新导入（会话里没有缓存）', 'err'); return; }
-    if (state.currentA2l === name) return;
+    if (state.model === m.model) return;
     stashA2l();
     if (state.connected) disconnectDemo();
     projectImage(m.image, m.hexName === '未导入' ? null : m.hexName);
     state.blankBase = m.blankBase;
     state.warningCount = m.warningCount;
-    state.currentA2l = name;
+    state.currentA2l = m.filename;
     state.chars = m.chars; state.meas = m.meas; state.totalMeas = m.totalMeas;
     state.model = m.model; state.a2lReport = m.report;
     state.edits = m.edits || {};
@@ -889,6 +892,17 @@
       (restoredDemo ? ' · 已恢复上次会话 ' + restoredDemo + ' 项' : ''), 'ok');
   }
 
+  // Content identity for automatic session restore, including pages served over plain HTTP.
+  // Calculate once per import; filenames and object counts alone can match across builds.
+  function fileFingerprint(buffer) {
+    var bytes = new Uint8Array(buffer), a = 0x811c9dc5, b = 5381;
+    for (var i = 0; i < bytes.length; i++) {
+      a = Math.imul(a ^ bytes[i], 16777619);
+      b = Math.imul(b, 33) ^ bytes[i];
+    }
+    return [bytes.length, a >>> 0, b >>> 0].join('-');
+  }
+
   function importA2l(file) {
     var rd = new FileReader();
     rd.onload = function () {
@@ -897,6 +911,13 @@
       try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
       catch (e) { text = new TextDecoder('gbk').decode(buf); }
       var m = P.parseA2l(text);
+      m.sessionFingerprint = fileFingerprint(buf);
+      var menuName = file.name, version = 1;
+      while (state.models[menuName] && (state.models[menuName].filename !== file.name ||
+             state.models[menuName].model.sessionFingerprint !== m.sessionFingerprint)) {
+        menuName = file.name + ' (' + (++version) + ')';
+      }
+      m.menuName = menuName;
       // Use the CHARACTERISTIC-specific counter: placeholderCount also includes
       // MEASUREMENT placeholders, so comparing it to characteristics.length fails.
       var placeholderChars = m.placeholderChars || m.characteristics.filter(function (c) { return c.placeholder; }).length;
@@ -938,8 +959,8 @@
       state.focusSignal = null;
       if (state.graph) state.graph.highlightName = null;
       $('chipA2l').classList.remove('empty');
-      $('chipA2l').querySelector('.fc-name').textContent = file.name;
-      trackFile('a2l', file.name);
+      $('chipA2l').querySelector('.fc-name').textContent = menuName;
+      trackFile('a2l', menuName);
       var restoredImport = restoreSession();
       histReset();
       renderTree(); renderEditor(); renderMeas();
@@ -2300,7 +2321,7 @@
   function clearA2l() {
     if (state.connected) disconnectDemo();
     projectImage(null, null);
-    if (state.currentA2l) delete state.models[state.currentA2l];
+    if (state.model) delete state.models[state.model.menuName || state.currentA2l];
     state.model = null; state.image = null;
     state.chars = []; state.meas = []; state.totalMeas = 0;
     state.selectedChars.clear(); state.openChars.clear();
@@ -2342,6 +2363,7 @@
       b.onclick = function (e) {
         e.stopPropagation();
         state.files[kind] = state.files[kind].filter(function (x) { return x !== b.dataset.f; });
+        if (kind === 'a2l') delete state.models[b.dataset.f];
         if (current === b.dataset.f) {
           var chip = $(kind === 'a2l' ? 'chipA2l' : 'chipHex');
           chip.querySelector('.fc-name').textContent = '未导入'; chip.classList.add('empty');
