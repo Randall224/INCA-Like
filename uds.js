@@ -260,17 +260,32 @@
       try { ws = new WebSocket(cfg.wsUrl || 'ws://127.0.0.1:8771/uds'); }
       catch (e) { rej(new Error('无法连接 UDS 桥接')); return; }
       var done = false;
-      ws.onopen = function () { done = true; self.ws = ws; res({ proto: 'UDS', iface: 'pcan', reqId: cfg.req, respId: cfg.resp }); };
-      ws.onerror = function () { if (!done) { rej(new Error('UDS 桥接未启动：请用 python bridge/manager.py 打开页面')); } };
+      var timer = setTimeout(function () { ws.close(); rej(new Error('UDS 桥接连接超时')); }, 3000);
+      function ready() {
+        clearTimeout(timer); done = true; self.ws = ws;
+        res({ proto: 'UDS', iface: 'pcan', reqId: cfg.req, respId: cfg.resp });
+      }
+      ws.onopen = function () { if (!cfg.managed) ready(); };
+      ws.onerror = function () { clearTimeout(timer); if (!done) rej(new Error('UDS 桥接连接失败')); };
       ws.onmessage = function (ev) {
         var msg;
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
+        if (msg.type === 'ready' && cfg.managed && !done) { ready(); return; }
         if (msg.type === 'uds_res' && self.pending) {
-          var p = self.pending; self.pending = null;
+          var p = self.pending; self.pending = null; clearTimeout(p.timer);
           if (msg.data) p.resolve(fromHex(msg.data)); else p.reject(new Error(msg.error || 'UDS 无响应'));
         }
       };
-      ws.onclose = function () { self.ws = null; };
+      ws.onclose = function () {
+        clearTimeout(timer);
+        self.ws = null;
+        var err = new Error('UDS 桥接已断开');
+        if (!done) rej(err);
+        if (self.pending) {
+          clearTimeout(self.pending.timer); self.pending.reject(err); self.pending = null;
+        }
+        if (self.onClose) self.onClose();
+      };
     });
   };
 
@@ -279,10 +294,11 @@
     if (self.ecu) return Promise.resolve(new Uint8Array(self.ecu.handle(Array.prototype.slice.call(req))));
     if (!self.ws) return Promise.reject(new Error('未连接'));
     return new Promise(function (res, rej) {
-      self.pending = { resolve: res, reject: rej };
+      if (self.pending) { rej(new Error('UDS 请求进行中')); return; }
+      var pending = self.pending = { resolve: res, reject: rej };
       self.ws.send(JSON.stringify({ type: 'uds', req: toHex(req) }));
-      setTimeout(function () {
-        if (self.pending) { self.pending = null; rej(new Error('UDS 响应超时（期望 0x' + hex2(req[0] + 0x40) + '）')); }
+      pending.timer = setTimeout(function () {
+        if (self.pending === pending) { self.pending = null; self.ws.close(); rej(new Error('UDS 响应超时（期望 0x' + hex2(req[0] + 0x40) + '）')); }
       }, 1500);
     });
   };

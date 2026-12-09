@@ -116,13 +116,13 @@
       if (!b.length) return;
       var o = { name: b[0].v, desc: '', type: 'IDENTICAL', fmt: '%1.0', unit: '', coeff: null, tab: null };
       if (b[1] && b[1].t === 'str') o.desc = b[1].v;
-      var idx = b.findIndex(function (t) { return ['IDENTICAL', 'RAT_FUNC', 'TAB_VERB', 'TAB_INTP', 'LINEAR'].indexOf(t.v.toUpperCase()) >= 0; });
-      if (idx >= 0) o.type = b[idx].v.toUpperCase();
+      o.type = b[2] ? b[2].v.toUpperCase() : 'UNKNOWN';
       for (var i = 0; i < b.length; i++) {
         if (b[i].v === '%' || (b[i].t === 'str' && /^%/.test(b[i].v))) o.fmt = b[i].v;
         if (b[i].v.toUpperCase() === 'COEFFS' || b[i].v.toUpperCase() === 'COEFFICIENTS') {
           o.coeff = b.slice(i + 1, i + 7).map(function (t) { return t.n; });
         }
+        if (b[i].v.toUpperCase() === 'COEFFS_LINEAR') o.coeff = b.slice(i + 1, i + 3).map(function (t) { return t.n; });
         if (b[i].v.toUpperCase() === 'UNIT') o.unit = b[i + 1] ? b[i + 1].v : '';
       }
       res.compuMethods[o.name] = o;
@@ -148,7 +148,8 @@
       if (!dt) {
         for (var key in LAYOUT_HINT) if (b[0].v.toUpperCase().indexOf(key) >= 0) { dt = LAYOUT_HINT[key]; break; }
       }
-      res.recordLayouts[b[0].v] = { name: b[0].v, dataType: dt || 'UBYTE' };
+      res.recordLayouts[b[0].v] = { name: b[0].v, dataType: dt || 'UBYTE',
+        direct: b.length === 6 && b[1].v === 'FNC_VALUES' && b[2].n === 1 && !!DATA_TYPES[b[3].v] && b[5].v === 'DIRECT' };
     });
 
     blocks(tokens, 'MEMORY_SEGMENT').forEach(function (b) {
@@ -298,6 +299,12 @@
       var rl = res.recordLayouts[o.recordLayout];
       o.dataType = o.dataType || (rl ? rl.dataType : 'UBYTE');
       if (!DATA_TYPES[o.dataType]) o.dataType = 'UBYTE';
+      var order = findKV(b, 'BYTE_ORDER'), ext = findKV(b, 'ECU_ADDRESS_EXTENSION');
+      o.byteOrder = order ? order.v : res.meta.byteOrder;
+      o.readOnly = b.some(function (token) { return token.v === 'READ_ONLY'; });
+      o.unsupportedAccess = !!((ext && ext.n !== 0) || findKV(b, 'BIT_MASK') ||
+        !['MSB_FIRST', 'MSB_LAST'].includes(o.byteOrder) ||
+        (kind === 'CHARACTERISTIC' && (!rl || !rl.direct)) || (kind === 'MEASUREMENT' && !DATA_TYPES[b[2] && b[2].v.toUpperCase()]));
       o.size = DATA_TYPES[o.dataType];
       var cm = res.compuMethods[o.compuMethod];
       o.unit = cm ? cm.unit : '';
@@ -477,7 +484,7 @@
   function rawFromPhysical(p, compu) {
     if (!compu || compu.type === 'IDENTICAL') return p;
     if (compu.type === 'LINEAR' && compu.coeff) return (p - compu.coeff[1]) / compu.coeff[0];
-    return p; // RAT_FUNC inversion not supported in demo
+    return NaN;
   }
   function fmtValue(v, fmt) {
     if (v === null || typeof v === 'undefined') return 'N/A';

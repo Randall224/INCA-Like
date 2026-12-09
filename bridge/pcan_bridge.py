@@ -2,8 +2,7 @@
 """PCAN bridge: WebSocket <-> XCP-on-CAN.
 
 The browser sends [seq][xcp frame]; this bridge forwards the frame over the CAN
-bus to the slave and returns [seq][response]. Signal streaming uses periodic
-SHORT_UPLOAD polling, which works on any slave without DAQ configuration.
+bus to the slave and returns [seq][response]. The browser serializes calibration and periodic SHORT_UPLOAD reads.
 
 Requires: pip install websockets python-can
 PCAN driver: install PEAK's PCAN-Basic (comes with the USB adapter).
@@ -14,9 +13,11 @@ import argparse
 import asyncio
 import json
 import logging
-import struct
+import os
+from pathlib import Path
 import sys
-from typing import Dict, List, Optional, Tuple
+import time
+from typing import Optional
 
 log = logging.getLogger("pcan_bridge")
 
@@ -38,7 +39,6 @@ class XcpCan:
         self.bus = can.Bus(interface="pcan", channel=channel, bitrate=baud)
         self.master_id = master_id
         self.slave_id = slave_id
-        self.mta = 0
         self.max_cto = 8
 
     def close(self) -> None:
@@ -49,15 +49,16 @@ class XcpCan:
 
     def _send(self, payload: bytes) -> None:
         import can
-        data = bytes([PID_RES]) + payload
-        data = data[: self.max_cto]
+        if not 1 <= len(payload) <= self.max_cto:
+            raise ValueError('invalid classic CAN CTO length')
+        data = payload
         msg = can.Message(arbitration_id=self.master_id, data=data,
                           is_extended_id=False)
         self.bus.send(msg)
 
     def _recv(self, timeout: float = 1.0) -> Optional[bytes]:
-        deadline = asyncio.get_event_loop().time() + timeout
-        while asyncio.get_event_loop().time() < deadline:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             msg = self.bus.recv(timeout=0.05)
             if msg is None:
                 continue
@@ -66,8 +67,6 @@ class XcpCan:
             data = bytes(msg.data)
             if not data:
                 continue
-            # 保留 CAN 层 PID：浏览器的帧格式是 [PID][CMD][...]（与 demo 从站一致），
-            # 这里若剥掉 PID，前端会拿 CMD 当 PID 判断，CONNECT 永远失败。
             if data[0] in (PID_RES, PID_ERR):
                 return data
         return None
@@ -76,107 +75,22 @@ class XcpCan:
         self._send(payload)
         return self._recv(timeout)
 
-    def connect(self) -> bool:
-        res = self.request(bytes([CMD["CONNECT"], 0x00]))
-        if not res or len(res) < 2 or res[1] != CMD["CONNECT"]:
-            return False
-        # [PID][CONNECT][resource][commMode][maxCTO][maxDTO][protoLen]...
-        if len(res) >= 5:
-            self.max_cto = res[4] or 8
-        return True
-
-    def short_upload(self, addr: int, size: int) -> Optional[bytes]:
-        out = bytearray()
-        off = 0
-        while off < size:
-            n = min(7, size - off)
-            req = bytes([CMD["SHORT_UPLOAD"], n, 0, 0]) + struct.pack(">I", addr + off)
-            res = self.request(req)
-            if not res or len(res) < 2 or res[1] != CMD["SHORT_UPLOAD"]:
-                return None
-            out += res[2:2 + n]
-            off += n
-        return bytes(out)
-
-    def short_download(self, addr: int, data: bytes) -> bool:
-        off = 0
-        while off < len(data):
-            n = min(7, len(data) - off)
-            req = bytes([CMD["SET_MTA"], 0, 0, 0]) + struct.pack(">I", addr + off)
-            res = self.request(req)
-            if not res or len(res) < 2 or res[1] != CMD["SET_MTA"]:
-                return False
-            req = bytes([CMD["DOWNLOAD"], n]) + data[off:off + n]
-            res = self.request(req)
-            if not res or len(res) < 2 or res[1] != CMD["DOWNLOAD"]:
-                return False
-            off += n
-        return True
-
-
 class Session:
     def __init__(self, xcp: XcpCan, ws):
         self.xcp = xcp
         self.ws = ws
-        self.subs: List[Dict] = []
-        self.task: Optional[asyncio.Task] = None
 
     async def reader(self) -> None:
-        try:
-            async for raw in self.ws:
-                if isinstance(raw, str):
-                    try:
-                        msg = json.loads(raw)
-                    except Exception:
-                        continue
-                    if msg.get("type") == "daq_subscribe":
-                        self.subs = msg.get("signals", [])
-                        self.start_stream(int(msg.get("period_ms", 50)))
-                    elif msg.get("type") == "daq_unsubscribe":
-                        self.stop_stream()
-                    continue
-                if not isinstance(raw, (bytes, bytearray)) or len(raw) < 2:
-                    continue
-                seq, body = raw[0], bytes(raw[1:])
-                try:
-                    res = await asyncio.to_thread(self.xcp.request, body)
-                except Exception as exc:  # pragma: no cover - hardware path
-                    log.warning("XCP request failed: %s", exc)
-                    res = None
-                payload = bytes([seq]) + (res if res is not None else bytes([PID_ERR]))
-                await self.ws.send(payload)
-        except Exception as exc:  # pragma: no cover
-            log.info("client gone: %s", exc)
-        finally:
-            self.stop_stream()
-
-    def start_stream(self, period_ms: int) -> None:
-        self.stop_stream()
-        if not self.subs:
-            return
-
-        async def loop() -> None:
-            while True:
-                snapshot = {}
-                for s in self.subs:
-                    try:
-                        raw = await asyncio.to_thread(
-                            self.xcp.short_upload, int(s["address"]), int(s.get("size", 1)))
-                    except Exception:
-                        raw = None
-                    snapshot[s["name"]] = list(raw) if raw else None
-                try:
-                    await self.ws.send(json.dumps({"daq": snapshot}))
-                except Exception:
-                    return
-                await asyncio.sleep(max(0.01, period_ms / 1000.0))
-
-        self.task = asyncio.ensure_future(loop())
-
-    def stop_stream(self) -> None:
-        if self.task:
-            self.task.cancel()
-            self.task = None
+        async for raw in self.ws:
+            if not isinstance(raw, bytes) or len(raw) < 2:
+                continue
+            seq, body = raw[:1], raw[1:]
+            res = await asyncio.to_thread(self.xcp.request, body)
+            if res is None:
+                # A late CAN response has no sequence number. End this session.
+                await self.ws.close(code=1011, reason="XCP response timeout")
+                return
+            await self.ws.send(seq + res)
 
 
 class UdsIsoTp:
@@ -271,18 +185,45 @@ class UdsIsoTp:
         raise RuntimeError("无法识别的 ISO-TP 帧：0x%02X" % first[0])
 
 
-async def serve_uds(args: argparse.Namespace) -> None:
-    try:
-        import websockets
-    except ImportError:
-        log.error("缺少 websockets：pip install websockets")
-        sys.exit(2)
+async def serve_adapter(args, handle_session):
+    import websockets
 
-    uds = await asyncio.to_thread(UdsIsoTp, args.channel, args.baud, args.req, args.resp)
-    log.info("UDS 桥接：%s @%d, 0x%03X -> 0x%03X", args.channel, args.baud, args.req, args.resp)
-
+    owner = os.environ.get("INCA_BRIDGE_OWNER")
+    started, finished = asyncio.Event(), asyncio.Event()
+    lock = asyncio.Lock()
     async def handler(ws):
+        if owner:
+            path = ws.request.path if hasattr(ws, "request") else ws.path
+            if path != ("/uds/" if args.uds else "/xcp/") + owner or started.is_set():
+                await ws.close(code=1008, reason="session does not own this bridge")
+                return
+        if lock.locked():
+            await ws.close(code=1013, reason="adapter busy")
+            return
+        async with lock:
+            started.set()
+            try:
+                await handle_session(ws)
+            finally:
+                finished.set()
+
+    async with websockets.serve(handler, args.host, args.port, max_size=1 << 20):
+        if not owner:
+            await asyncio.Future()
+        Path(os.environ["INCA_BRIDGE_READY"]).touch()
         try:
+            await asyncio.wait_for(started.wait(), timeout=10)
+        except asyncio.TimeoutError:
+            return
+        await finished.wait()
+
+
+async def serve_uds(args: argparse.Namespace) -> None:
+    async def handle_session(ws):
+        uds = await asyncio.to_thread(UdsIsoTp, args.channel, args.baud, args.req, args.resp)
+        try:
+            if os.environ.get("INCA_BRIDGE_OWNER"):
+                await ws.send(json.dumps({"type": "ready"}))
             async for raw in ws:
                 try:
                     msg = json.loads(raw)
@@ -297,21 +238,13 @@ async def serve_uds(args: argparse.Namespace) -> None:
                 except Exception as exc:
                     await ws.send(json.dumps({"type": "uds_res", "error": str(exc)}))
         finally:
-            pass
+            uds.close()
 
-    async with websockets.serve(handler, args.host, args.port, max_size=1 << 20):
-        log.info("UDS bridge listening on ws://%s:%d/uds", args.host, args.port)
-        await asyncio.Future()
+    await serve_adapter(args, handle_session)
 
 
 async def serve(args: argparse.Namespace) -> None:
-    try:
-        import websockets
-    except ImportError:
-        log.error("缺少 websockets：pip install websockets")
-        sys.exit(2)
-
-    async def handler(ws):
+    async def handle_session(ws):
         try:
             xcp = await asyncio.to_thread(
                 XcpCan, args.channel, args.baud, args.master, args.slave)
@@ -320,19 +253,13 @@ async def serve(args: argparse.Namespace) -> None:
             await ws.close()
             return
         log.info("PCAN %s @%d, 0x%03X -> 0x%03X", args.channel, args.baud, args.master, args.slave)
-        if not await asyncio.to_thread(xcp.connect):
-            log.error("XCP CONNECT 失败")
-            await ws.close()
-            return
         session = Session(xcp, ws)
         try:
             await session.reader()
         finally:
             xcp.close()
 
-    async with websockets.serve(handler, args.host, args.port, max_size=1 << 20):
-        log.info("XCP bridge listening on ws://%s:%d/xcp", args.host, args.port)
-        await asyncio.Future()
+    await serve_adapter(args, handle_session)
 
 
 def main() -> None:

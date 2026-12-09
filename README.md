@@ -64,12 +64,14 @@ python bridge/manager.py                  # 托管页面 + 按需拉起桥接
 
 **demo 与真机的差异**：demo ECU 完整实现全部服务（密钥 = 种子 XOR `1A 2B 3C 4D`，擦除 RID `0xFF10`），可端到端演练。接真机时 `0x27` 的 keyFn 与 `0x31` 的擦除 RID 需按目标 ECU 的刷写规范在代码里提供（`app.js` 中 `Live.udsFlash` 的调用参数处），`0x10` 与下载/传输/退出对任何标准 UDS 从站通用。
 
+管理器为每次 PCAN 连接启动一个独占桥接进程。断开完成后可以重新选择协议、速率和 CAN ID。受管桥在客户端离线后退出，启动后 10 秒内没有客户端接入也会退出。
+
 ## 在线采集说明
 
 - 读参数：`SHORT_UPLOAD` 按地址读；卡片头的 `ECU` 徽标显示 ECU 当前值，与工作页不同时变橙。
-- 写参数：`DOWNLOAD` / `SHORT_DOWNLOAD`，只改 ECU RAM，断电丢失（顶栏「未固化」标记）。
-- 采集：Start 后 50ms 周期。demo 用内置定时器；PCAN 桥发 `daq_subscribe`，由桥用 `SHORT_UPLOAD` 轮询推快照——任何从站都支持，无需配置 XCP DAQ 列表。每信号保留最近 900 个点。
-- 未配置标准 XCP DAQ list（`ALLOC_DAQ` 那套），对 50ms 级观察够用；同步多通道高精度采集不支持。
+- 写参数使用 `SET_MTA` 和 `DOWNLOAD`。单项与批量写入使用 A2L 数值字节序以及 IDENTICAL 或 LINEAR 转换。卡片的 ECU 徽标由回读更新。
+- demo 和 PCAN 都由浏览器用 `SHORT_UPLOAD` 逐信号轮询，与标定操作共用队列。目标扫描周期为 50 ms，实际周期受通信耗时影响。每点使用主机收到响应时的相对时间，每信号保留最近 900 点。
+- 当前支持经典 CAN、8 字节 CTO、字节寻址和地址扩展 0。停止采集会取消本地轮询。同步标准 XCP DAQ 和 ECU 事件时间戳尚未实现。
 
 ## 数据集与会话
 
@@ -142,6 +144,6 @@ node flash2-check.js                   # 常规刷写流程（0x27/0x31/0x78）
 
 - 真机（PCAN 上的 XCP / UDS）未验证：协议实现按标准来，但需接硬件后确认时序细节；
 - 真机刷写的 `0x27` 密钥算法与 `0x31` 擦除 RID 需按 ECU 规范配置；
-- 无标准 XCP DAQ list（桥走 `SHORT_UPLOAD` 轮询）；
+- 无标准 XCP DAQ list（浏览器经桥发送 `SHORT_UPLOAD` 轮询）；
 - A2L 兼容性以 Simulink 生成 + 一份标准布局样本为准，其它工具链导出可能需要补规则；
 - 原始数据文件（`.a2l` / `.hex` / `.s19`）不入库；`demo-data.js` 是派生数据，可入库。

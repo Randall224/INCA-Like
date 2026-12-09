@@ -803,17 +803,29 @@
     if (!state.currentA2l || !state.chars.length) return;
     state.models[state.currentA2l] = {
       chars: state.chars, meas: state.meas, totalMeas: state.totalMeas,
-      model: state.model, report: state.a2lReport,
+      model: state.model, report: state.a2lReport, image: state.image, blankBase: state.blankBase,
+      hexName: $('chipHex').querySelector('.fc-name').textContent, warningCount: state.warningCount,
       edits: state.edits,
       selected: Array.from(state.selectedChars),
       open: Array.from(state.openChars)
     };
+  }
+  function projectImage(image, name) {
+    state.image = image;
+    var chip = $('chipHex');
+    chip.classList.toggle('empty', !name);
+    chip.querySelector('.fc-name').textContent = name || '未导入';
+    chip.title = '当前数据：' + (name || '未导入');
   }
   function switchA2l(name) {
     var m = state.models[name];
     if (!m) { toast('这份 A2L 需要重新导入（会话里没有缓存）', 'err'); return; }
     if (state.currentA2l === name) return;
     stashA2l();
+    if (state.connected) disconnectDemo();
+    projectImage(m.image, m.hexName === '未导入' ? null : m.hexName);
+    state.blankBase = m.blankBase;
+    state.warningCount = m.warningCount;
     state.currentA2l = name;
     state.chars = m.chars; state.meas = m.meas; state.totalMeas = m.totalMeas;
     state.model = m.model; state.a2lReport = m.report;
@@ -836,7 +848,9 @@
     var d = window.DEMO_DATA;
     if (!d) { toast('示例数据未找到（demo-data.js 缺失）', 'err'); return; }
     stashA2l();
-    state.chars = d.characteristics.slice();
+    if (state.connected) disconnectDemo();
+    state.image = null; state.blankBase = false;
+    state.chars = d.characteristics.map(function (c) { return Object.assign({}, c); });
     state.meas = d.measurements.slice();
     state.totalMeas = d.totalMeasurements;
     state.model = { meta: d.meta, compuMethods: d.compuMethods, recordLayouts: d.recordLayouts, memorySegments: d.meta.memorySegments };
@@ -864,8 +878,8 @@
     $('chipHex').querySelector('.fc-name').textContent = d.meta.hexName;
     $('chipHex').title = '当前数据：' + d.meta.hexName + ' · 参考页取自该文件的实际字节';
     trackFile('a2l', d.meta.a2lName); trackFile('hex', d.meta.hexName);
-    histReset();
     var restoredDemo = restoreSession();
+    histReset();
     renderTree();
     renderEditor();
     generateDemoSignals();
@@ -891,6 +905,9 @@
         return;
       }
       stashA2l();
+      if (state.connected) disconnectDemo();
+      projectImage(null, null);
+      state.blankBase = false; state.warningCount = 0;
       state.model = m;
       state.currentA2l = file.name;
       state.a2lReport = {
@@ -906,12 +923,12 @@
         }
       };
       state.chars = m.characteristics.map(function (c) {
-        return { n: c.name, t: c.type, a: c.address, s: c.size, dt: c.dataType, cm: c.compuMethod,
+        return { n: c.name, t: c.type, a: c.address, s: c.size, dt: c.dataType, readOnly: c.readOnly, byteOrder: c.byteOrder, unsupportedAccess: c.unsupportedAccess, cm: c.compuMethod,
           u: c.unit, lo: c.lower, hi: c.upper, sy: c.symbol, r: null, p: null, st: 'N/A', demo: false,
           cnt: c.count || 0, ax: c.axes || [] };
       });
       state.meas = m.measurements.slice(0, 400).map(function (c) {
-        return { n: c.name, a: c.address, dt: c.dataType, cm: c.compuMethod, u: c.unit, lo: c.lower, hi: c.upper, sy: c.symbol };
+        return { n: c.name, a: c.address, dt: c.dataType, readOnly: c.readOnly, byteOrder: c.byteOrder, unsupportedAccess: c.unsupportedAccess, cm: c.compuMethod, u: c.unit, lo: c.lower, hi: c.upper, sy: c.symbol };
       });
       state.totalMeas = m.measurements.length;
       state.edits = {};
@@ -924,6 +941,7 @@
       $('chipA2l').querySelector('.fc-name').textContent = file.name;
       trackFile('a2l', file.name);
       var restoredImport = restoreSession();
+      histReset();
       renderTree(); renderEditor(); renderMeas();
       var issues = reportIssueCount(m);
       toast('A2L 已导入：' + state.chars.length + ' 标定量 / ' + state.totalMeas + ' 测量量' +
@@ -983,7 +1001,6 @@
       }
       var img = P.parseHex(text, /\.s19$/i.test(file.name) ? 's19' : 'intel');
       state.image = img;
-      var LE = state.model && state.model.meta.byteOrder === 'MSB_LAST';
       var blank = detectBlankBase(img);
       state.blankBase = !!(blank && blank.blank);
       var na = 0, filled = 0;
@@ -991,7 +1008,7 @@
         var bytes = readBytesMerged(img, c.a, c.s || 1);
         var allFF = bytes && bytes.every(function (b) { return b === 0xFF; });
         if (bytes && !state.blankBase && !allFF) {
-          c.r = P.decodeValue(bytes, c.dt, LE);
+          c.r = P.decodeValue(bytes, c.dt, littleEndian(c));
           c.p = P.physical(c.r, state.model && state.model.compuMethods[c.cm]);
           c.st = 'OK'; c.demo = false; filled++;
         } else { c.r = null; c.p = null; c.st = 'N/A'; c.demo = false; na++; }
@@ -1186,6 +1203,9 @@
   }
 
   /* ---------- editor ---------- */
+  var ecuValues = new WeakMap();
+  function conversion(c) { return state.model && state.model.compuMethods[c.cm]; }
+  function littleEndian(c) { return c.byteOrder ? c.byteOrder === 'MSB_LAST' : isLittleEndian(); }
   function editorValue(c) {
     // All working values are keyed by "name#index", including element 0.
     if (state.edits[c.n + '#0']) return state.edits[c.n + '#0'];
@@ -1224,13 +1244,13 @@
     }
     return 0;
   }
-  function readBlockValues(addr, count, dt) {
+  function readBlockValues(addr, count, dt, le) {
     var size = DATA_TYPE_SIZE(dt), out = new Array(count), missing = 0;
     var bytes = addr != null && state.image ? readBytesMerged(state.image, addr, size * count) : null;
     for (var i = 0; i < count; i++) {
       if (!bytes) { out[i] = null; missing++; continue; }
       var chunk = bytes.subarray(i * size, (i + 1) * size);
-      out[i] = P.decodeValue(chunk, dt, isLittleEndian());
+      out[i] = P.decodeValue(chunk, dt, le == null ? isLittleEndian() : le);
     }
     return { values: out, missing: missing };
   }
@@ -1243,7 +1263,7 @@
   function blockValue(c, i, blk) {
     var e = state.edits[c.n + '#' + i];
     if (e) return e.physical;
-    if (blk && blk[i] != null) return blk[i];
+    if (blk && blk[i] != null) return P.physical(blk[i], conversion(c));
     if (i === 0 && c.p != null) return c.p;
     return null;
   }
@@ -1263,7 +1283,7 @@
   function renderCurveGrid(c) {
     var ax = axisInfo(c, 0);
     if (!ax) return '<div class="card-note">A2L 未给出曲线轴描述，无法画出一维表。</div>';
-    var blk = readBlockValues(c.a, ax.count, c.dt).values;
+    var blk = readBlockValues(c.a, ax.count, c.dt, littleEndian(c)).values;
     var rows = '';
     for (var i = 0; i < ax.count; i++) {
       rows += '<tr><td class="mono">' + esc(fmtNum(ax.values[i])) + '</td>' +
@@ -1279,7 +1299,7 @@
   function renderMapGrid(c) {
     var x = axisInfo(c, 0), y = axisInfo(c, 1);
     if (!x || !y) return '<div class="card-note">A2L 未给出完整的两轴描述，无法画出二维表。</div>';
-    var blk = readBlockValues(c.a, x.count * y.count, c.dt).values;
+    var blk = readBlockValues(c.a, x.count * y.count, c.dt, littleEndian(c)).values;
     var html = '<div class="map-wrap"><table class="val-table map-table"><thead><tr><th class="yaxis"></th>';
     for (var cx = 0; cx < x.count; cx++) html += '<th class="mono">' + esc(fmtNum(x.values[cx])) + '</th>';
     html += '</tr></thead><tbody>';
@@ -1352,13 +1372,14 @@
           '</tr>';
       }
       var workNow = state.edits[c.n + '#0'] || { physical: c.p };
-      var ecuDiff = c.st === 'OK' && workNow.physical != null && c.p != null &&
-        Math.abs(workNow.physical - c.p) > 1e-9;
+      var ecu = ecuValues.get(c);
+      var ecuDiff = ecu && workNow.physical != null &&
+        Math.abs(workNow.physical - ecu.physical) > 1e-9;
       html += '<div class="param-card' + (open ? ' open' : '') + '" data-name="' + esc(c.n) + '">' +
         '<div class="param-card-head"><span class="pc-caret">▸</span><span class="pc-name">' + esc(c.n) + '</span>' +
         '<span class="pc-meta">' + esc(c.t) + ' · ' + hex(c.a) + ' · ' + esc(displayType(c.dt)) + '</span>' +
         '<span class="pc-ecu' + (ecuDiff ? ' diff' : '') + '" title="ECU 当前值（读取 ECU 得到）；与工作页不同时标橙">' +
-          'ECU ' + (c.st === 'OK' && c.p != null ? esc(P.fmtValue(c.p, '')) : 'N/A') + '</span>' +
+          'ECU ' + (ecu ? esc(P.fmtValue(ecu.physical, '')) : 'N/A') + '</span>' +
         '<button class="pc-del" title="从编辑区移除">×</button></div>' +
         (open ? '<div class="param-card-body"><div class="btn-row">' +
           '<button class="action-btn primary btn-write" ' + (writable ? '' : 'disabled') + ' title="写入 ECU RAM（XCP DOWNLOAD），断电丢失">写入 ECU</button>' +
@@ -1385,18 +1406,23 @@
       });
     });
     $('editorBody').querySelectorAll('.val-input').forEach(function (inp) {
-      inp.addEventListener('change', function () {
-        var name = inp.dataset.name, idx = +inp.dataset.idx, v = parseFloat(inp.value);
-        if (!isFinite(v)) { toast('请输入有效数字', 'err'); inp.value = ''; return; }
-        state.edits[name + '#' + idx] = { raw: P.rawFromPhysical(v, state.model && state.model.compuMethods[
-          (state.chars.filter(function (x) { return x.n === name; })[0] || {}).cm]), physical: v, source: 'user' };
+      function commitValue() {
+        var name = inp.dataset.name, idx = +inp.dataset.idx, v = inp.value.trim() ? Number(inp.value) : NaN;
+        if (!isFinite(v)) { toast('请输入有效数字', 'err'); renderEditor(); return false; }
+        var c = state.chars.find(function (x) { return x.n === name; });
+        var raw = P.rawFromPhysical(v, conversion(c));
+        if (!Number.isFinite(raw)) { toast('无法转换为原始值', 'err'); renderEditor(); return false; }
+        state.edits[name + '#' + idx] = { raw: raw, physical: v, source: 'user' };
         inp.classList.add('changed');
         markDirty(); histPush();
         renderTree();
-      });
+        return true;
+      }
+      inp.addEventListener('change', commitValue);
       inp.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter') return;
         e.preventDefault();
+        if (!commitValue()) return;
         var name = inp.dataset.name;
         var c = state.chars.filter(function (x) { return x.n === name; })[0];
         if (c && state.mode === 'online' && state.connected) writeEcu(c);
@@ -1427,37 +1453,66 @@
     });
   }
 
-  function writeEcu(c) {
-    var w = editorValue(c);
-    var v = w && w.physical;
-    if (v == null) { toast('工作页无值可写', 'err'); return; }
-    if (!state.connected) { toast('请先连接 ECU', 'err'); return; }
-    var cal = state.model && state.model.memorySegments.filter(function (s) { return /CALROM|CALRAM/i.test(s.name); })[0];
-    if (cal && (c.a < cal.start || c.a >= cal.start + cal.length)) {
-      toast('地址 0x' + c.a.toString(16) + ' 不在可写标定段内，拒绝写入', 'err'); return;
-    }
-    var n = blockCount(c);
-    if (n > 1) {   // CURVE / MAP → one block download
-      var size = DATA_TYPE_SIZE(c.dt), bytes = new Uint8Array(n * size);
-      var blk = readBlockValues(c.a, n, c.dt).values;
-      for (var i = 0; i < n; i++) {
-        var vi = blockValue(c, i, blk);
-        if (vi == null) vi = 0;
-        bytes.set(P.encodeValue(vi, c.dt, isLittleEndian()), i * size);
+  function elementCount(c) {
+    if (c.t === 'VALUE') return 1;
+    if (c.t === 'VAL_BLK') return c.cnt;
+    return blockCount(c);
+  }
+  async function writeWorking(c) {
+    if (!Number.isInteger(c.a) || c.a < 0) throw new Error('缺少地址');
+    if (c.readOnly) throw new Error('A2L 声明为只读');
+    if (!state.connected || Live.protocol() !== 'xcp') throw new Error('未连接 XCP');
+    var count = elementCount(c), size = P.DATA_TYPES[c.dt];
+    if (!Number.isSafeInteger(count) || count < 1 || !size || c.a + count * size > 0x100000000) throw new Error('未知元素布局');
+    var segments = (state.model.memorySegments || []).filter(function (s) { return /CALROM|CALRAM/i.test(s.name); });
+    if (segments.length && !segments.some(function (s) {
+      return c.a >= s.start && c.a + count * size <= s.start + s.length;
+    })) throw new Error('写入超出标定段');
+    if (count === 1) {
+      await Live.writeChar(c, editorValue(c).physical, conversion(c), littleEndian(c));
+    } else {
+      var bytes = new Uint8Array(count * size);
+      for (var i = 0; i < count; i++) {
+        var edit = state.edits[c.n + '#' + i];
+        var original = state.image && readBytesMerged(state.image, c.a + i * size, size);
+        if (edit || !original) {
+          var value = edit ? edit.physical : c.b && c.b[i];
+          bytes.set(Live.scalarBytes(c, value, conversion(c), littleEndian(c)), i * size);
+        } else {
+          Live.validate(c, conversion(c));
+          bytes.set(original, i * size);
+        }
       }
-      Live.writeBlock(c.a, bytes).then(function () {
-        for (var k = 0; k < n; k++) { c.st = 'OK'; c.demo = false; }
-        toast('XCP DOWNLOAD 整块写入 ' + c.n + '：' + n + ' 个元素，' + bytes.length + ' 字节（仅 RAM）', 'ok');
-        renderEditor();
-      }).catch(function (err) { toast('写入失败：' + err.message, 'err'); });
-      return;
+      await Live.writeBlock(c.a, bytes);
     }
-    Live.writeChar(c, v).then(function () {
-      c.r = v; c.p = v; c.st = 'OK'; c.demo = false;
-      toast('XCP DOWNLOAD → ' + c.n + ' = ' + v + '（仅 RAM，断电丢失）', 'ok');
-    }).catch(function (err) {
-      toast('写入失败：' + err.message, 'err');
+    ecuValues.delete(c);
+  }
+  function writeEcu(c) {
+    return writeWorking(c).then(function () {
+      renderEditor(); toast('已写入 ' + c.n + '（RAM）', 'ok');
+    }).catch(function (err) { toast('写入失败：' + err.message, 'err'); });
+  }
+  async function readWorking(c, sync) {
+    if (!Number.isInteger(c.a) || c.a < 0) throw new Error('缺少地址');
+    var observations = [], size = P.DATA_TYPES[c.dt], count = elementCount(c);
+    var model = state.model, session = ecuValues;
+    if (!Number.isSafeInteger(count) || count < 1 || !size || c.a + count * size > 0x100000000) throw new Error('未知元素布局');
+    for (var i = 0; i < count; i++) {
+      var element = Object.assign({}, c, { a: c.a + i * size });
+      observations.push(await Live.readChar(element, conversion(c), littleEndian(c)));
+    }
+    if (model !== state.model || session !== ecuValues) throw new Error('项目或连接已切换');
+    ecuValues.set(c, observations[0]);
+    var changed = false;
+    if (sync) observations.forEach(function (value, i) {
+      var key = c.n + '#' + i;
+      var prev = state.edits[key] || (i === 0 && editorValue(c));
+      if (!prev || prev.raw !== value.raw) {
+        state.edits[key] = { raw: value.raw, physical: value.physical, source: 'user' };
+        changed = true;
+      }
     });
+    return changed;
   }
   /* Read every selected parameter from the ECU and mirror it into the working
      page, so what you export is exactly what ran on the bench. */
@@ -1465,9 +1520,12 @@
     if (!(state.mode === 'online' && state.connected)) { toast('请先切换到 Online 并连接 ECU', 'err'); return; }
     var list = state.chars.filter(function (c) { return state.selectedChars.has(c.n); });
     if (!list.length) { toast('请先勾选要回读的参数', 'err'); return; }
-    var i = 0, changed = 0, failed = 0;
+    var i = 0, changed = 0, failed = 0, session = ecuValues, model = state.model;
     $('btnReadAll').disabled = true;
     (function next() {
+      if (session !== ecuValues || model !== state.model) {
+        $('btnReadAll').disabled = false; return;
+      }
       if (i >= list.length) {
         $('btnReadAll').disabled = false;
         histPush(); markDirty(); renderEditor();
@@ -1476,38 +1534,25 @@
         return;
       }
       var c = list[i++];
-      Live.readChar(c).then(function (v) {
-        var prev = editorValue(c);
-        c.r = v; c.p = v; c.st = 'OK'; c.demo = false;
-        if (prev == null || prev.physical == null || Math.abs(prev.physical - v) > 1e-9) {
-          state.edits[c.n + '#0'] = { raw: v, physical: v, source: 'user' };
-          changed++;
-        }
+      readWorking(c, true).then(function (updated) {
+        if (updated) changed++;
       }).catch(function () { failed++; }).then(next);
     })();
   }
 
   function writeAll() {
     if (!(state.mode === 'online' && state.connected)) { toast('请先切换到 Online 并连接 ECU', 'err'); return; }
-    var cal = state.model && state.model.memorySegments.filter(function (s) { return /CALROM|CALRAM/i.test(s.name); })[0];
-    var todo = [];
-    state.chars.forEach(function (c) {
-      if (!state.selectedChars.has(c.n)) return;
-      var w = editorValue(c);
-      if (w == null || w.physical == null) return;
-      if (cal && (c.a < cal.start || c.a >= cal.start + cal.length)) return;
-      todo.push({ c: c, v: w.physical });
-    });
+    var todo = state.chars.filter(function (c) { return state.selectedChars.has(c.n); });
     if (!todo.length) { toast('没有可写入的参数', 'err'); return; }
-    var done = 0, failed = 0;
+    var done = 0, failed = 0, session = ecuValues, model = state.model;
     function next(i) {
       if (i >= todo.length) {
         toast('XCP DOWNLOAD 全部写入：成功 ' + done + (failed ? '，失败 ' + failed : '') + '（仅 RAM）',
           failed ? 'err' : 'ok');
         renderEditor(); return;
       }
-      Live.writeChar(todo[i].c, todo[i].v).then(function () {
-        todo[i].c.r = todo[i].v; todo[i].c.p = todo[i].v; todo[i].c.st = 'OK'; todo[i].c.demo = false;
+      if (session !== ecuValues || model !== state.model) { toast('项目或连接已切换，已停止批量写入', 'err'); return; }
+      writeWorking(todo[i]).then(function () {
         done++; next(i + 1);
       }).catch(function () { failed++; next(i + 1); });
     }
@@ -1515,8 +1560,8 @@
   }
   function readEcu(c) {
     if (!state.connected) { toast('请先连接 ECU', 'err'); return; }
-    Live.readChar(c).then(function (v) {
-      c.r = v; c.p = v; c.st = 'OK'; c.demo = false;
+    return readWorking(c, false).then(function () {
+      var v = ecuValues.get(c).physical;
       renderEditor();
       var w = state.edits[c.n + '#0'];
       if (w && w.physical != null && Math.abs(w.physical - v) > 1e-9) {
@@ -1942,10 +1987,10 @@
     if (!names.length) { toast('请先勾选 MEASUREMENT 信号', 'err'); return; }
     state.playing = true; state.playT = 0;
     state.livePoints = {};
-    $('playInfo').textContent = '采集中… DAQ ' + names.length + ' 信号';
+    $('playInfo').textContent = '轮询采集中… ' + names.length + ' 信号';
+    var started = performance.now();
     state.playTimer = setInterval(function () {
-      state.playT += 0.05 * state.speed;
-      if (state.playT > 12) state.playT = state.loop ? 0 : 12;
+      state.playT = (performance.now() - started) / 1000;
       if (state.cursorMode === 0) $('footTime').textContent = 't = ' + state.playT.toFixed(3) + ' s';
       if (!state.loop && state.playT >= 12) stopPlay();
     }, 50);
@@ -1953,17 +1998,18 @@
     var meta = {};
     names.forEach(function (n) {
       var m = state.meas.filter(function (x) { return x.n === n; })[0] || {};
-      meta[n] = { a: m.a || 0, size: DATA_TYPE_SIZE(m.dt), dt: m.dt };
+      meta[n] = { a: m.a || 0, size: DATA_TYPE_SIZE(m.dt), dt: m.dt, littleEndian: littleEndian(m), compu: conversion(m), unsupportedAccess: m.unsupportedAccess, cm: m.cm };
     });
-    Live.startDaq(names, function (values) {
+    Live.startDaq(names, function (values, sampleTime) {
       Object.keys(values).forEach(function (n) {
         var arr = state.livePoints[n] || (state.livePoints[n] = []);
-        arr.push({ t: state.playT, v: values[n] });
+        arr.push({ t: sampleTime, v: values[n] });
         if (arr.length > 900) arr.shift();
       });
       refreshGraph();
       if (state.view === 'data') renderMeas();
-    }, meta).catch(function (err) { toast('采集启动失败：' + err.message, 'err'); stopPlay(); });
+    }, meta, pollError).catch(pollError);
+    function pollError(err) { toast('轮询失败：' + err.message, 'err'); stopPlay(); }
   }
   function stopPlay() {
     state.playing = false; clearInterval(state.playTimer);
@@ -1986,6 +2032,7 @@
   function doConnect() {
     closeConnect();
     if (state.diagConnected) diagDisconnect();
+    var project = state.model;
     var iface = $('connIface').value;
     var cfg = {
       iface: iface,
@@ -1997,8 +2044,9 @@
     };
     setStatus('connecting', 'Connecting');
     $('playInfo').textContent = '正在建立 XCP 会话…';
-    Live.connect(cfg, { measurements: state.meas, characteristics: state.chars })
+    Live.connect(cfg, { measurements: state.meas, characteristics: state.chars, littleEndian: isLittleEndian() })
       .then(function (info) {
+        if (project !== state.model || state.mode !== 'online') { Live.disconnect(); setStatus('', 'Offline'); return; }
         state.connected = true;
         setStatus('live', 'Connected');
         $('btnStart').disabled = false;
@@ -2051,20 +2099,19 @@
     if ($('didPoll')) $('didPoll').checked = false;
     state.diagConnected = false;
     renderDid();
-    Live.disconnect();
+    return Live.disconnect().catch(function (err) { toast('释放桥接失败：' + err.message, 'err'); });
   }
 
 
   /* pull current ECU values for every selected characteristic */
   function refreshEcuValues() {
     var list = state.chars.filter(function (c) { return state.selectedChars.has(c.n); });
-    var i = 0;
+    var i = 0, session = ecuValues, model = state.model;
     function next() {
+      if (session !== ecuValues || model !== state.model) return;
       if (i >= list.length) { renderEditor(); return; }
       var c = list[i++];
-      Live.readChar(c).then(function (v) {
-        c.r = v; c.p = v; c.st = 'OK'; c.demo = false;
-      }).catch(function () {}).then(next);
+      readWorking(c, false).catch(function () {}).then(next);
     }
     next();
   }
@@ -2073,7 +2120,7 @@
     clearInterval(state.didPollTimer);
     if ($('didPoll')) $('didPoll').checked = false;
     // optimistic: flip the UI immediately, close the session in the background
-    state.connected = false;
+    state.connected = false; ecuValues = new WeakMap();
     setStatus('', 'Offline');
     $('btnStart').disabled = true;
     $('volatileTag').classList.add('hidden');
@@ -2081,7 +2128,7 @@
     renderEditor();
     $('playInfo').textContent = '连接已断开';
     toast('标定连接已断开。XCP 修改仅在 ECU RAM，断电丢失；固化需刷写（离线标定导出）。', 'err');
-    Live.disconnect();
+    return Live.disconnect().catch(function (err) { toast('释放桥接失败：' + err.message, 'err'); });
   }
 
   /* ---------- help ---------- */
@@ -2251,6 +2298,8 @@
     toast('已移除数据文件，参考页恢复为 N/A', 'ok');
   }
   function clearA2l() {
+    if (state.connected) disconnectDemo();
+    projectImage(null, null);
     if (state.currentA2l) delete state.models[state.currentA2l];
     state.model = null; state.image = null;
     state.chars = []; state.meas = []; state.totalMeas = 0;
@@ -2313,9 +2362,7 @@
         }
         toast(kind === 'a2l'
           ? '这份 A2L 需要重新导入后才能切换（未缓存解析结果）'
-          : '已切换数据文件标签（数据需重新导入）', '');
-        var chip = $(kind === 'a2l' ? 'chipA2l' : 'chipHex');
-        chip.querySelector('.fc-name').textContent = it.dataset.f; chip.classList.remove('empty');
+          : '请重新导入该数据文件以切换参考页', '');
         renderFileMenu(kind); menu.classList.add('hidden');
       };
     });
@@ -2344,6 +2391,10 @@
 
   /* ---------- init ---------- */
   function init() {
+    Live.onState(function (info) {
+      if (!info.connected && state.connected) disconnectDemo();
+      if (!info.connected && state.diagConnected) diagDisconnect();
+    });
     state.graph = new window.GraphicsView($('plot'), {
       onCursor: function () { updateCursorReadout(); }
     });

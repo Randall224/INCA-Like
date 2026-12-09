@@ -24,11 +24,11 @@
       var k = parseEditKey(key), c = byName[k.name], e = edits[key];
       if (!c) { skipped.push({ name: k.name, reason: '参数不在当前 A2L 中' }); return; }
       if (c.a == null) { skipped.push({ name: key, reason: '地址缺失' }); return; }
-      var raw = (e && typeof e.raw === 'number' && isFinite(e.raw)) ? e.raw
+      var raw = (e && Object.prototype.hasOwnProperty.call(e, 'raw')) ? e.raw
         : P.rawFromPhysical(e.physical, c.cm ? { type: 'IDENTICAL' } : null);
       if (typeof raw !== 'number' || !isFinite(raw)) { skipped.push({ name: key, reason: '值无效' }); return; }
       var bytes;
-      try { bytes = P.encodeValue(raw, c.dt, littleEndian); }
+      try { bytes = P.encodeValue(raw, c.dt, c.byteOrder ? c.byteOrder === 'MSB_LAST' : littleEndian); }
       catch (err) { skipped.push({ name: key, reason: '编码失败' }); return; }
       chunks.push({ addr: c.a + k.idx * (c.s || 1), bytes: bytes });
       applied++;

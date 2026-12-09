@@ -5,6 +5,9 @@
   'use strict';
 
   var S = {
+    opening: false,
+    closing: Promise.resolve(),
+    owner: null,
     client: null,      // XCP client (null when the session runs over UDS)
     uds: null,         // UDS client
     proto: 'xcp',      // 'xcp' | 'uds'
@@ -19,51 +22,52 @@
   }
 
   /* For real hardware the local manager starts the PCAN bridge on demand. */
-  function ensureBridge(cfg) {
-    return fetch('/api/bridge/start', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        channel: cfg.channel, baud: cfg.baud,
-        master: '0x' + cfg.master.toString(16),
-        slave: '0x' + cfg.slave.toString(16)
-      })
-    }).then(function (r) {
-      if (!r.ok) throw new Error('本地管理器未运行：请用 python bridge/manager.py 启动页面');
-      return r.json();
-    }).then(function (j) {
-      if (!j.ok) throw new Error(j.error || 'PCAN 桥接启动失败');
-      // give the bridge a moment to bind its port
-      return new Promise(function (res) { setTimeout(res, 600); });
+  async function manager(action, body) {
+    var response = await fetch('/api/bridge/' + action, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(10000)
     });
+    if (!response.ok) throw new Error('PCAN 管理器未响应');
+    var result = await response.json();
+    if (!result.ok) throw new Error(result.error || '桥接请求失败');
+    return result;
   }
 
-  /* ---------- UDS session (works without any XCP on the target) ---------- */
-  function connectUds(cfg) {
-    var client = new global.UDS.UdsClient();
-    var pre = cfg.iface === 'pcan'
-      ? fetch('/api/bridge/start', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'uds', channel: cfg.channel, baud: cfg.baud,
-            req: '0x' + cfg.req.toString(16), resp: '0x' + cfg.resp.toString(16) })
-        }).then(function (r) {
-          if (!r.ok) throw new Error('本地管理器未运行：请用 python bridge/manager.py 启动页面');
-          return r.json();
-        }).then(function (j) {
-          if (!j.ok) throw new Error(j.error || 'UDS 桥接启动失败');
-          return new Promise(function (res) { setTimeout(res, 600); });
-        })
-      : Promise.resolve();
-    return pre.then(function () { return client.connect(cfg); })
-      .then(function (info) {
-        S.uds = client; S.client = null; S.proto = 'uds'; S.connected = true; S.cfg = cfg;
-        emit();
-        return info;
-      }).catch(function (err) {
-        S.uds = null; S.connected = false; emit();
-        throw err;
-      });
+  async function openSession(proto, cfg, data) {
+    if (S.opening || S.connected) throw new Error('已有活动连接或连接请求');
+    S.opening = true;
+    var owner = null;
+    var client = proto === 'uds' ? new global.UDS.UdsClient() : new global.XCP.XcpClient();
+    try {
+      await S.closing;
+      if (cfg.iface === 'pcan') {
+        var ids = proto === 'uds' ? ['req', 'resp'] : ['master', 'slave'];
+        var body = { mode: proto, channel: cfg.channel, baud: cfg.baud };
+        ids.forEach(function (id) { body[id] = '0x' + cfg[id].toString(16); });
+        owner = (await manager('start', body)).owner;
+        if (!owner) throw new Error('管理器未返回会话归属');
+        var port = proto === 'uds' ? 8771 : 8770;
+        var base = cfg.wsUrl || ('ws://127.0.0.1:' + port + '/' + proto);
+        cfg = Object.assign({}, cfg, { managed: true, wsUrl: base + '/' + encodeURIComponent(owner) });
+      }
+      var info = await client.connect(cfg, data);
+      client.onClose = function () {
+        if (S.client === client || S.uds === client) disconnect().catch(function () {});
+      };
+      S.owner = owner; S.cfg = cfg; S.proto = proto;
+      if (proto === 'uds') S.uds = client; else S.client = client;
+      S.connected = true;
+      emit();
+      return info;
+    } catch (err) {
+      if (owner) await manager('stop', { owner: owner });
+      throw err;
+    } finally {
+      S.opening = false;
+    }
   }
+
+  function connectUds(cfg) { return openSession('uds', cfg); }
   function udsRead(did) { return S.uds ? S.uds.readDid(did) : Promise.reject(new Error('未连接')); }
   function udsWrite(did, bytes) { return S.uds ? S.uds.writeDid(did, bytes) : Promise.reject(new Error('未连接')); }
   function udsRoutine(rid, sub) { return S.uds ? S.uds.routine(rid, sub) : Promise.reject(new Error('未连接')); }
@@ -74,50 +78,57 @@
   function udsDids() { return S.uds ? S.uds.dids() : []; }
   function protocol() { return S.connected ? S.proto : null; }
 
-  function connect(cfg, demoData) {
-    var client = new global.XCP.XcpClient();
-    var pre = cfg.iface === 'pcan' ? ensureBridge(cfg) : Promise.resolve();
-    return pre.then(function () {
-      return client.connect(cfg, demoData);
-    }).then(function (info) {
-      S.client = client; S.uds = null; S.proto = 'xcp'; S.connected = true; S.cfg = cfg;
-      emit();
-      return info;
-    }).catch(function (err) {
-      S.client = null; S.connected = false;
-      emit();
-      throw err;
-    });
-  }
+  function connect(cfg, demoData) { return openSession('xcp', cfg, demoData); }
 
   function disconnect() {
-    if (S.uds) {
-      var u = S.uds; S.uds = null; S.connected = false; S.proto = 'xcp'; emit();
-      return u.disconnect();
-    }
-    if (!S.client) { S.connected = false; emit(); return Promise.resolve(); }
-    return S.client.disconnect().catch(function () {}).then(function () {
-      S.client = null; S.connected = false; S.daqNames = [];
-      emit();
-    });
+    var client = S.client || S.uds, owner = S.owner;
+    if (!client) return S.closing;
+    S.client = S.uds = S.owner = null;
+    S.cfg = null; S.connected = false; S.daqNames = [];
+    var closing = (async function () {
+      try { await client.disconnect(); }
+      finally { if (owner) await manager('stop', { owner: owner }); }
+    })();
+    S.closing = closing.catch(function () {});
+    emit();
+    return closing;
   }
 
-  function readChar(c) {
-    if (!S.client) return Promise.reject(new Error('未连接'));
-    return S.client.read(c.a, c.s || 1).then(function (bytes) {
-      return global.XCP.decode(bytes, c.dt);
-    });
+  function validate(c, compu) {
+    if (c.unsupportedAccess || !/^(BOOLEAN|[US](BYTE|WORD|LONG)|FLOAT32_(IEEE|TASKING)|FLOAT64_IEEE)$/.test(c.dt))
+      throw new Error('不支持此布局或数据类型');
+    if (c.cm && c.cm !== 'NO_COMPU_METHOD' && !compu) throw new Error('缺少转换方法');
+    if (compu && compu.type !== 'IDENTICAL' && !(compu.type === 'LINEAR' && compu.coeff &&
+        compu.coeff[0] !== 0 && compu.coeff.slice(0, 2).length === 2 && compu.coeff.slice(0, 2).every(Number.isFinite)))
+      throw new Error('不支持此转换');
+  }
+  async function readChar(c, compu, le) {
+    if (!S.client) throw new Error('未连接');
+    validate(c, compu);
+    var bytes = await S.client.read(c.a, global.Parsers.DATA_TYPES[c.dt]);
+    var raw = global.Parsers.decodeValue(bytes, c.dt, le !== false);
+    return { raw: raw, physical: global.Parsers.physical(raw, compu) };
   }
 
-  function writeBlock(addr, bytes) {
-    if (!S.client) return Promise.reject(new Error('未连接'));
-    return S.client.write(addr, bytes);
+  async function writeBlock(addr, bytes) {
+    if (!S.client) throw new Error('未连接');
+    await S.client.write(addr, bytes);
   }
 
-  function writeChar(c, physical) {
-    if (!S.client) return Promise.reject(new Error('未连接'));
-    var bytes = global.Parsers.encodeValue(physical, c.dt, true);
-    return S.client.write(c.a, bytes);
+  function scalarBytes(c, physical, compu, le) {
+    validate(c, compu);
+    if (!Number.isFinite(physical)) throw new Error('没有可写的数值');
+    var raw = global.Parsers.rawFromPhysical(physical, compu);
+    var bytes = global.Parsers.encodeValue(raw, c.dt, le !== false);
+    var encoded = global.Parsers.decodeValue(bytes, c.dt, le !== false);
+    var expected = c.dt.startsWith('FLOAT') ? (bytes.length === 4 ? Math.fround(raw) : raw) : Math.round(raw);
+    if (!Number.isFinite(encoded) || encoded !== expected || (c.dt === 'BOOLEAN' && encoded > 1))
+      throw new Error('数值超出存储类型范围');
+    return bytes;
+  }
+
+  async function writeChar(c, physical, compu, le) {
+    await writeBlock(c.a, scalarBytes(c, physical, compu, le));
   }
 
   function readRaw(addr, size, dt) {
@@ -125,8 +136,11 @@
     return S.client.read(addr, size).then(function (b) { return global.XCP.decode(b, dt); });
   }
 
-  function startDaq(names, onData, meta) {
+  function startDaq(names, onData, meta, onError) {
     if (!S.client) return Promise.reject(new Error('未连接'));
+    try { names.forEach(function (name) { validate(meta[name], meta[name].compu); }); }
+    catch (err) { return Promise.reject(err); }
+    S.client.onPollError = onError;
     S.daqNames = names.slice();
     return S.client.startDaq(names, onData, meta);
   }
@@ -141,7 +155,7 @@
     connectUds: connectUds, udsRead: udsRead, udsWrite: udsWrite,
     udsRoutine: udsRoutine, udsTesterPresent: udsTesterPresent, udsDids: udsDids, udsFlash: udsFlash,
     protocol: protocol,
-    readChar: readChar, writeChar: writeChar, readRaw: readRaw, writeBlock: writeBlock,
+    readChar: readChar, writeChar: writeChar, readRaw: readRaw, writeBlock: writeBlock, scalarBytes: scalarBytes, validate: validate,
     startDaq: startDaq, stopDaq: stopDaq,
     isConnected: function () { return S.connected; },
     config: function () { return S.cfg; },

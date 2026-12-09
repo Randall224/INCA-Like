@@ -44,6 +44,7 @@
     this.t0 = performance.now();
     this.connected = false;
     this.sessionStatus = 0;
+    this.littleEndian = !opts || opts.littleEndian !== false;
     this._seed(opts || {});
   }
   DemoSlave.prototype._seed = function (opts) {
@@ -53,20 +54,20 @@
       var size = ({ UBYTE: 1, SBYTE: 1, UWORD: 2, SWORD: 2, ULONG: 4, SLONG: 4,
         FLOAT32_IEEE: 4, FLOAT64_IEEE: 8 })[m.dt] || 1;
       var s = new DemoSensor(m.a, size, (m.n || '').length * 7919 + m.a);
-      var rec = { addr: m.a, size: size, sensor: s, name: m.n, dt: m.dt };
+      var rec = { addr: m.a, size: size, sensor: s, name: m.n, dt: m.dt, byteOrder: m.byteOrder };
       self.sensors.push(rec);
       self.byAddr[m.a] = rec;
     });
     (opts.characteristics || []).forEach(function (c) {
       if (!c.a) return;
       var size = c.s || 1;
-      var v = (c.p != null ? c.p : 0);
-      self._store(c.a, size, v, c.dt);
+      var v = c.r == null ? 0 : c.r;
+      self._store(c.a, size, v, c.dt, c.byteOrder);
     });
   };
-  DemoSlave.prototype._store = function (addr, size, value, dt) {
+  DemoSlave.prototype._store = function (addr, size, value, dt, order) {
     var bytes = new Uint8Array(size), dv = new DataView(bytes.buffer);
-    var le = true;   // MSB_LAST
+    var le = order ? order === 'MSB_LAST' : this.littleEndian;
     switch (dt) {
       case 'FLOAT64_IEEE': dv.setFloat64(0, value, le); break;
       case 'FLOAT32_IEEE': case 'FLOAT32_TASKING': dv.setFloat32(0, value, le); break;
@@ -84,7 +85,7 @@
     var s = this.byAddr[addr];
     if (s) {
       var t = (performance.now() - this.t0) / 1000;
-      this._store(s.addr, s.size, s.sensor.value(t), s.dt);
+      this._store(s.addr, s.size, s.sensor.value(t), s.dt, s.byteOrder);
     }
   };
   DemoSlave.prototype.read = function (addr, size) {
@@ -101,75 +102,49 @@
     switch (cmd) {
       case CMD.CONNECT:
         this.connected = true;
-        res = [PID, CMD.CONNECT, 0xC0, 0x00, 8, 8, 1, 0x30];  // resource, comm mode, max cto/dto, proto
+        res = [PID, 1, 1, 8, 0, 8, 0x10, 0x10];  // resource, comm mode, max cto/dto, proto
         break;
       case CMD.DISCONNECT:
         this.connected = false; this.sessionStatus = 0;
-        res = [PID, CMD.DISCONNECT];
+        res = [PID];
         break;
       case CMD.GET_STATUS:
-        res = [PID, CMD.GET_STATUS, this.sessionStatus];
+        res = [PID, this.sessionStatus, 0, 0, 0, 0];
         break;
       case CMD.SET_MTA:
         this.mta = be32(req, 4); this.mtaExt = req[3];   // addr at bytes 4..7
-        res = [PID, CMD.SET_MTA];
+        res = [PID];
         break;
       case CMD.UPLOAD:
         var cnt = req[1], data = this.read(this.mta || 0, cnt);
         this.mta = (this.mta || 0) + cnt;
-        res = [PID, CMD.UPLOAD].concat(Array.prototype.slice.call(data));
+        res = [PID].concat(Array.prototype.slice.call(data));
         break;
       case CMD.SHORT_UPLOAD:
         var n = req[1], addr = be32(req, 4), d2 = this.read(addr, n);
-        res = [PID, CMD.SHORT_UPLOAD].concat(Array.prototype.slice.call(d2));
+        res = [PID].concat(Array.prototype.slice.call(d2));
         break;
       case CMD.DOWNLOAD:
         var dl = req[1], payload = req.slice(2, 2 + dl);
         this.write(this.mta || 0, payload);
         this.mta = (this.mta || 0) + dl;
-        res = [PID, CMD.DOWNLOAD];
+        res = [PID];
         break;
       case CMD.SHORT_DOWNLOAD:
         // [cmd][size][rsv][rsv][addr 4][data…] → payload starts at index 8
         var sn = req[1], sadr = be32(req, 4);
         this.write(sadr, req.slice(8, 8 + sn));
-        res = [PID, CMD.SHORT_DOWNLOAD];
+        res = [PID];
         break;
       case CMD.GET_ID:
         var id = 'DEMO-XCP-SLAVE';
         res = [PID, CMD.GET_ID, 0].concat(Array.prototype.slice.call(new TextEncoder().encode(id)));
         break;
       default:
-        res = [PID, 0xFE];   // ERR_CMD_UNKNOWN-ish
+        res = [0xFE, 0x20];   // ERR_CMD_UNKNOWN-ish
     }
     return Uint8Array.from(res);
   };
-  DemoSlave.prototype.daqTick = function (names) {
-    var out = {}, t = (performance.now() - this.t0) / 1000;
-    for (var i = 0; i < names.length; i++) {
-      var n = names[i], found = null;
-      for (var k = 0; k < this.sensors.length; k++) if (this.sensors[k].name === n) { found = this.sensors[k]; break; }
-      if (!found) continue;
-      var v = found.sensor.value(t);
-      out[n] = this._pack(v, found.dt, found.size);
-    }
-    return out;
-  };
-  DemoSlave.prototype._pack = function (value, dt, size) {
-    var bytes = new Uint8Array(size), dv = new DataView(bytes.buffer);
-    switch (dt) {
-      case 'FLOAT64_IEEE': dv.setFloat64(0, value, true); break;
-      case 'FLOAT32_IEEE': case 'FLOAT32_TASKING': dv.setFloat32(0, value, true); break;
-      case 'SBYTE': dv.setInt8(0, Math.round(value)); break;
-      case 'SWORD': dv.setInt16(0, Math.round(value), true); break;
-      case 'SLONG': dv.setInt32(0, Math.round(value), true); break;
-      case 'UWORD': dv.setUint16(0, Math.round(value), true); break;
-      case 'ULONG': dv.setUint32(0, Math.round(value), true); break;
-      default: dv.setUint8(0, Math.round(value) & 0xff);
-    }
-    return bytes;
-  };
-
   /* ---------- transports ---------- */
   function DemoTransport(opts) {
     this.slave = new DemoSlave(opts || {});
@@ -184,7 +159,6 @@
 
   function WsTransport(url) {
     this.url = url; this.ws = null; this.pending = {}; this.seq = 0;
-    this.onDaq = null;
   }
   WsTransport.prototype.open = function () {
     var self = this;
@@ -192,17 +166,23 @@
       try { self.ws = new WebSocket(self.url); }
       catch (e) { rej(e); return; }
       self.ws.binaryType = 'arraybuffer';
-      self.ws.onopen = function () { res(); };
-      self.ws.onerror = function () { rej(new Error('桥接连接失败：' + self.url)); };
+      var opening = setTimeout(function () { self.close(); rej(new Error('桥接连接超时')); }, 3000);
+      self.ws.onopen = function () { clearTimeout(opening); res(); };
+      self.ws.onerror = function () { clearTimeout(opening); rej(new Error('桥接连接失败：' + self.url)); };
+      self.ws.onclose = function () {
+        clearTimeout(opening);
+        var error = new Error('桥接已断开');
+        rej(error);
+        Object.values(self.pending).forEach(function (rec) {
+          clearTimeout(rec.timer); rec.reject(error);
+        });
+        self.pending = {};
+        if (self.onClose) self.onClose();
+      };
       self.ws.onmessage = function (ev) {
         var raw = new Uint8Array(ev.data);
-        // DAQ frames are pushed as JSON strings by the bridge
-        if (typeof ev.data === 'string') {
-          try { var msg = JSON.parse(ev.data); if (msg.daq && self.onDaq) self.onDaq(msg.daq); } catch (e) {}
-          return;
-        }
         var rec = self.pending[raw[0]];
-        if (rec) { delete self.pending[raw[0]]; rec(Uint8Array.from(raw.slice(1))); }
+        if (rec) { delete self.pending[raw[0]]; clearTimeout(rec.timer); rec.resolve(raw.slice(1)); }
       };
     });
   };
@@ -211,18 +191,14 @@
     return new Promise(function (res, rej) {
       if (!self.ws || self.ws.readyState !== 1) { rej(new Error('桥接未连接')); return; }
       var seq = (self.seq = (self.seq + 1) & 0xff);
-      self.pending[seq] = res;
+      var rec = self.pending[seq] = { resolve: res, reject: rej };
       var frame = new Uint8Array(bytes.length + 1);
       frame[0] = seq; frame.set(bytes, 1);
       self.ws.send(frame);
-      setTimeout(function () {
-        if (self.pending[seq]) { delete self.pending[seq]; rej(new Error('XCP 超时')); }
+      rec.timer = setTimeout(function () {
+        if (self.pending[seq] === rec) { delete self.pending[seq]; self.close(); rej(new Error('XCP 超时，需重新连接')); }
       }, 1500);
     });
-  };
-  WsTransport.prototype.sendJson = function (obj) {
-    if (this.ws && this.ws.readyState === 1) { this.ws.send(JSON.stringify(obj)); return true; }
-    return false;
   };
   WsTransport.prototype.close = function () { if (this.ws) this.ws.close(); };
 
@@ -238,115 +214,113 @@
     return openP.then(function () {
       return self.transport.send([CMD.CONNECT, 0x00]);
     }).then(function (res) {
-      self.connected = res[1] === CMD.CONNECT;
-      if (!self.connected) throw new Error('CONNECT 被拒绝');
-      self.log.push({ dir: 'TX', cmd: 'CONNECT', bytes: 'FF 00' });
-      return { protocol: res[6] || 1, maxCto: res[4], maxDto: res[5] };
-    });
-  };
-  XcpClient.prototype.disconnect = function () {
-    var self = this;
-    if (!self.transport) return Promise.resolve();
-    return self.transport.send([CMD.DISCONNECT]).catch(function () {}).then(function () {
-      self.connected = false;
+      if (res[0] !== PID || res.length < 8) throw new Error('CONNECT 响应无效');
+      if ((res[2] & 6) || res[3] !== 8) throw new Error('仅支持经典 CAN、字节寻址和 8 字节 CTO');
+      self.littleEndian = !(res[2] & 1);
+      self.calibration = !!(res[1] & 1);
+      self.connected = true;
+      self.queue = Promise.resolve();
+      self.transport.onClose = function () {
+        self.connected = false;
+        self.stopDaq();
+        if (self.onClose) self.onClose();
+      };
+      return { protocol: res[6] >> 4, maxCto: res[3],
+        maxDto: self.littleEndian ? res[4] + res[5] * 256 : res[4] * 256 + res[5] };
+    }).catch(function (err) {
       if (self.transport.close) self.transport.close();
-      self.transport = null;
+      throw err;
     });
   };
-  XcpClient.prototype.read = function (addr, size) {
+
+  // Serialize complete operations: another command must never change the MTA
+  // between SET_MTA and DOWNLOAD.
+  XcpClient.prototype.run = function (operation) {
     var self = this;
-    // SHORT_UPLOAD covers ≤ 7 bytes in one CTO; chunk larger reads
-    var out = new Uint8Array(size), off = 0;
-    function step() {
-      if (off >= size) return Promise.resolve(out);
-      var n = Math.min(7, size - off);
-      return self.transport.send([CMD.SHORT_UPLOAD, n, 0, 0].concat(u32(addr + off)))
-        .then(function (res) {
-          if (res[1] !== CMD.SHORT_UPLOAD) throw new Error('SHORT_UPLOAD 失败 0x' + res[1].toString(16));
-          out.set(res.slice(2, 2 + n), off);
-          off += n;
-          return step();
-        });
-    }
-    return step();
+    if (!self.connected) return Promise.reject(new Error('未连接'));
+    var result = self.queue.then(function () {
+      if (!self.connected) throw new Error('未连接');
+      return operation();
+    });
+    self.queue = result.catch(function () {});
+    return result;
+  };
+  XcpClient.prototype.request = async function (cmd, minimum) {
+    if (cmd[0] !== CMD.DISCONNECT && !this.connected) throw new Error('连接已断开');
+    var res = await this.transport.send(cmd);
+    if (res[0] !== PID) throw new Error('XCP 命令失败：' + hexs(res));
+    if (res.length < minimum) throw new Error('XCP 响应过短');
+    return res;
+  };
+  XcpClient.prototype.disconnect = async function () {
+    this.stopDaq();
+    this.connected = false;
+    await this.queue;
+    try { if (this.transport) await this.request([CMD.DISCONNECT], 1); }
+    finally { if (this.transport && this.transport.close) this.transport.close(); }
+  };
+  function addressBytes(client, addr, length) {
+    if (!Number.isSafeInteger(addr) || addr < 0 || !Number.isSafeInteger(length) ||
+        length < 1 || addr + length > 0x100000000) throw new Error('地址或长度无效');
+    var bytes = u32(addr);
+    return client.littleEndian ? bytes.reverse() : bytes;
+  }
+  XcpClient.prototype.read = function (addr, size, active) {
+    var self = this;
+    return self.run(async function () {
+      if (active && !active()) return null;
+      addressBytes(self, addr, size);
+      var out = new Uint8Array(size);
+      for (var off = 0; off < size; off += 7) {
+        var n = Math.min(7, size - off);
+        var res = await self.request([CMD.SHORT_UPLOAD, n, 0, 0].concat(addressBytes(self, addr + off, n)), 1 + n);
+        out.set(res.slice(1, 1 + n), off);
+      }
+      return out;
+    });
   };
   XcpClient.prototype.write = function (addr, bytes) {
-    var self = this;
-    var arr = Uint8Array.from(bytes), off = 0;
-    function step() {
-      if (off >= arr.length) return Promise.resolve();
-      // SHORT_DOWNLOAD: cmd,size,rsv,rsv,addr(4),data(≤1) — use SET_MTA+DOWNLOAD for multi-byte
-      var rest = arr.length - off;
-      if (rest <= 1) {
-        return self.transport.send([CMD.SHORT_DOWNLOAD, rest, 0, 0].concat(u32(addr + off)).concat([arr[off]]))
-          .then(function (res) {
-            if (res[1] !== CMD.SHORT_DOWNLOAD) throw new Error('SHORT_DOWNLOAD 失败');
-            off += rest;
-          });
+    var self = this, arr = Uint8Array.from(bytes);
+    return self.run(async function () {
+      if (!self.calibration) throw new Error('从站未声明标定资源');
+      await self.request([CMD.SET_MTA, 0, 0, 0].concat(addressBytes(self, addr, arr.length)), 1);
+      for (var off = 0; off < arr.length; off += 6) {
+        var chunk = Array.from(arr.slice(off, off + 6));
+        await self.request([CMD.DOWNLOAD, chunk.length].concat(chunk), 1);
       }
-      var n = Math.min(7, rest);
-      return self.transport.send([CMD.SET_MTA, 0, 0, 0].concat(u32(addr + off)))
-        .then(function () {
-          return self.transport.send([CMD.DOWNLOAD, n].concat(Array.prototype.slice.call(arr.slice(off, off + n))));
-        })
-        .then(function (res) {
-          if (res[1] !== CMD.DOWNLOAD) throw new Error('DOWNLOAD 失败');
-          off += n;
-          return step();
-        });
-    }
-    return step();
+    });
   };
   XcpClient.prototype.getStatus = function () {
-    return this.transport.send([CMD.GET_STATUS]).then(function (r) { return r[2]; });
-  };
-  /* meta: { name: { a: address, size: bytes, dt: 'UBYTE'|'FLOAT32_IEEE'|... } } */
-  XcpClient.prototype.startDaq = function (names, onData, meta) {
     var self = this;
-    if (self.transport instanceof DemoTransport) {
-      self._daqTimer = setInterval(function () {
-        var raw = self.transport.slave.daqTick(names);
-        var out = {};
-        Object.keys(raw).forEach(function (n) {
-          var s = self.transport.slave.sensors.filter(function (x) { return x.name === n; })[0];
-          out[n] = decode(raw[n], s.dt);
+    return self.run(async function () { return (await self.request([CMD.GET_STATUS], 2))[1]; });
+  };
+
+  // Read-service polling. Each sample is timestamped at host reception.
+  XcpClient.prototype.startDaq = async function (names, onData, meta) {
+    this.stopDaq();
+    var self = this, token = this.pollToken, start = performance.now();
+    if (!names.length || names.some(function (name) { return !meta[name] || !meta[name].a; }))
+      throw new Error('所选信号缺少 ECU 地址');
+    async function cycle() {
+      var deadline = performance.now() + 50;
+      for (var name of names) {
+        if (self.pollToken !== token) return;
+        var m = meta[name], bytes = await self.read(m.a, m.size, function () { return self.pollToken === token; });
+        if (self.pollToken !== token) return;
+        var raw = global.Parsers.decodeValue(bytes, m.dt, m.littleEndian);
+        onData({ [name]: global.Parsers.physical(raw, m.compu) }, (performance.now() - start) / 1000);
+      }
+      if (self.pollToken === token) self._daqTimer = setTimeout(function () {
+        cycle().catch(function (err) {
+          if (self.pollToken === token && self.onPollError) self.onPollError(err);
         });
-        onData(out);
-      }, 50);
-      return Promise.resolve();
+      }, Math.max(0, deadline - performance.now()));
     }
-    // 真实桥：订阅信号，桥按 period_ms 用 SHORT_UPLOAD 轮询后推 JSON 快照
-    var signals = names.map(function (n) {
-      var m = (meta && meta[n]) || {};
-      return { name: n, address: m.a || 0, size: m.size || 1 };
-    }).filter(function (x) { return x.address > 0; });
-    if (!signals.length) {
-      return Promise.reject(new Error('所选信号没有 ECU 地址，无法在线采集（请导入带地址的 A2L）'));
-    }
-    self.transport.onDaq = function (snap) {
-      var out = {};
-      Object.keys(snap).forEach(function (n) {
-        var m = (meta && meta[n]) || {};
-        var arr = snap[n];
-        if (!arr || !arr.length) return;
-        out[n] = decode(Uint8Array.from(arr), m.dt);
-      });
-      if (Object.keys(out).length) onData(out);
-    };
-    if (!self.transport.sendJson({ type: 'daq_subscribe', signals: signals, period_ms: 50 })) {
-      return Promise.reject(new Error('桥接未连接'));
-    }
-    return Promise.resolve();
+    try { await cycle(); } catch (err) { if (self.pollToken === token) throw err; }
   };
   XcpClient.prototype.stopDaq = function () {
-    if (this._daqTimer) { clearInterval(this._daqTimer); this._daqTimer = null; }
-    if (this.transport && this.transport.sendJson) {
-      this.transport.onDaq = null;
-      this.transport.sendJson({ type: 'daq_unsubscribe' });
-    }
-    if (this.transport && this.transport.send) {
-      this.transport.send([CMD.START_STOP_SYNCH, 0x00, 0x00]).catch(function () {});
-    }
+    this.pollToken = {};
+    clearTimeout(this._daqTimer);
   };
 
   function decode(bytes, dt) {
